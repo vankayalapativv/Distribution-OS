@@ -60,6 +60,25 @@ describe("StockScreen", () => {
     expect(setSearch).toHaveBeenCalledWith("");
   });
 
+  it("keeps only one pack open across the whole list (opening one closes another product's)", () => {
+    stock.value = make({
+      godowns: [{ id: "g1", name: "Main" }],
+      products: [
+        { productId: "p1", productName: "Shell Helix", brand: "Shell", segment: "Car", unit: "litres", totalUnits: 10,
+          packs: [{ packSizeLitres: 1, totalUnits: 10, byGodown: [{ locationId: "g1", qtyUnits: 10 }] }] },
+        { productId: "p2", productName: "Castrol GTX", brand: "Castrol", segment: "Car", unit: "litres", totalUnits: 20,
+          packs: [{ packSizeLitres: 5, totalUnits: 20, byGodown: [{ locationId: "g1", qtyUnits: 20 }] }] },
+      ],
+    });
+    render(<StockScreen />);
+    fireEvent.click(screen.getByText("1 L"));
+    expect(screen.getByText("1 L · by godown")).toBeInTheDocument();
+    // Opening a pack in the OTHER product closes the first one.
+    fireEvent.click(screen.getByText("5 L"));
+    expect(screen.getByText("5 L · by godown")).toBeInTheDocument();
+    expect(screen.queryByText("1 L · by godown")).not.toBeInTheDocument();
+  });
+
   it("types into the search field", () => {
     const setSearch = vi.fn();
     stock.value = make({ setSearch });

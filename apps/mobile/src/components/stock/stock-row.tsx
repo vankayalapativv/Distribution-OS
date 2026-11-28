@@ -1,10 +1,14 @@
-import { memo, useState } from "react";
+import { memo } from "react";
 import { Pressable, Text, View } from "react-native";
 import { packLabel, type StockGodown, type StockPack, type StockProduct } from "../../lib/stock";
 
 function godownName(godowns: StockGodown[], id: string): string {
   return godowns.find((g) => g.id === id)?.name ?? "Godown";
 }
+
+/** Stable identity for an open pack across the whole list: product + pack size
+ *  (a pack size alone isn't unique across products). */
+export const packKey = (productId: string, packSizeLitres: number): string => `${productId}:${packSizeLitres}`;
 
 /** The two-part label on a pack chip. Litres packs lead with the size ("20 L")
  *  and trail the on-hand count; piece-sold products lead with the count. */
@@ -19,18 +23,22 @@ function chipParts(pk: StockPack, unit: StockProduct["unit"]): { lead: string; t
  * brand · segment, and total units, plus a chip per pack size with its on-hand
  * count. Tapping a pack chip reveals that pack's per-godown split as chips (a
  * godown with 0 is dimmed) — built for checking availability before an order
- * without drilling through an accordion. One pack open at a time.
+ * without drilling through an accordion. The open pack is owned by the list, so
+ * exactly one pack is open across the whole screen: opening one closes any other.
  */
 export const StockRow = memo(function StockRow({
   product,
   godowns,
+  openKey,
+  onToggle,
 }: {
   readonly product: StockProduct;
   readonly godowns: StockGodown[];
+  readonly openKey: string | null;
+  readonly onToggle: (key: string | null) => void;
 }) {
-  const [openPack, setOpenPack] = useState<number | null>(null);
   const meta = [product.segment, product.brand].filter(Boolean).join(" · ");
-  const open = product.packs.find((pk) => pk.packSizeLitres === openPack);
+  const open = product.packs.find((pk) => packKey(product.productId, pk.packSizeLitres) === openKey);
 
   return (
     <View className="border-b border-border px-5 py-3.5">
@@ -49,12 +57,13 @@ export const StockRow = memo(function StockRow({
 
       <View className="mt-2.5 flex-row flex-wrap gap-2">
         {product.packs.map((pk) => {
-          const sel = pk.packSizeLitres === openPack;
+          const key = packKey(product.productId, pk.packSizeLitres);
+          const sel = key === openKey;
           const { lead, trail } = chipParts(pk, product.unit);
           return (
             <Pressable
               key={pk.packSizeLitres}
-              onPress={() => setOpenPack(sel ? null : pk.packSizeLitres)}
+              onPress={() => onToggle(sel ? null : key)}
               accessibilityRole="button"
               accessibilityLabel={`${lead} ${trail}. Tap to ${sel ? "hide" : "show"} godown split.`}
               className={`flex-row items-baseline rounded-xl border px-2.5 py-1.5 active:opacity-70 ${

@@ -1,4 +1,4 @@
-import { OTA_BUILD } from "../../lib/app-version";
+import { APP_VERSION } from "../../lib/app-version";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { SettingsSections } from "../../components/settings/settings-sections";
@@ -40,7 +40,7 @@ export default function SettingsScreen() {
         </Pressable>
 
         <Text className="text-center text-xs text-muted-foreground">
-          Distribution OS SE · v{OTA_BUILD}
+          Distribution OS SE · v{APP_VERSION}
         </Text>
       </ScrollView>
     </SafeAreaView>

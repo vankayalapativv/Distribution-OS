@@ -3,7 +3,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 
 const useSettingsScreen = vi.fn();
 vi.mock("../../lib/use-settings-screen", () => ({ useSettingsScreen: () => useSettingsScreen() }));
-vi.mock("../../lib/app-version", () => ({ OTA_BUILD: "9.9.9" }));
+vi.mock("../../lib/app-version", () => ({ APP_VERSION: "9.9.9" }));
 vi.mock("../../components/settings/settings-sections", () => ({ SettingsSections: () => <span>settings-sections</span> }));
 vi.mock("../../components/settings/sync-status", () => ({
   SyncCard: () => <span>sync-card</span>,

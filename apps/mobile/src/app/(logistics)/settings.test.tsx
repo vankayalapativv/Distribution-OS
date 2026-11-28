@@ -4,7 +4,7 @@ import { router } from "expo-router";
 
 const useLogisticsSettings = vi.fn();
 vi.mock("../../lib/use-logistics-settings", () => ({ useLogisticsSettings: () => useLogisticsSettings() }));
-vi.mock("../../lib/app-version", () => ({ OTA_BUILD: "1.0.0" }));
+vi.mock("../../lib/app-version", () => ({ APP_VERSION: "1.0.0" }));
 vi.mock("../../components/logistics/settings-rows", () => ({
   SectionLabel: ({ children }: { children: React.ReactNode }) => <span>{children}</span>,
   Row: ({ label, onPress }: { label: string; onPress: () => void }) => <button type="button" onClick={onPress}>{label}</button>,

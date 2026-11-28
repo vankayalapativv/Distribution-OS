@@ -1,4 +1,4 @@
-import { OTA_BUILD } from "../../lib/app-version";
+import { APP_VERSION } from "../../lib/app-version";
 import { router } from "expo-router";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -63,7 +63,7 @@ export default function LogisticsSettingsScreen() {
         ) : null}
 
         <Text className="text-center text-xs text-muted-foreground">
-          Distribution OS Logistics · v{OTA_BUILD}
+          Distribution OS Logistics · v{APP_VERSION}
         </Text>
       </ScrollView>
     </SafeAreaView>

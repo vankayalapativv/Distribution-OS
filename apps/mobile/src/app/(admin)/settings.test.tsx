@@ -4,7 +4,7 @@ import { router } from "expo-router";
 
 const useAdminSettings = vi.fn();
 vi.mock("../../lib/use-admin-settings", () => ({ useAdminSettings: () => useAdminSettings() }));
-vi.mock("../../lib/app-version", () => ({ OTA_BUILD: "1.2.3" }));
+vi.mock("../../lib/app-version", () => ({ APP_VERSION: "1.2.3" }));
 vi.mock("../../components/admin/settings-rows", () => ({
   SectionLabel: ({ children }: { children: React.ReactNode }) => <span>{children}</span>,
   Row: ({ label, onPress }: { label: string; onPress: () => void }) => (

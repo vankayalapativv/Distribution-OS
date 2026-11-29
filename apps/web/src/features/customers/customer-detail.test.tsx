@@ -9,6 +9,17 @@ vi.mock("@/features/shell/use-can", () => ({ useCan: (...a: unknown[]) => useCan
 vi.mock("@/features/shell/dashboard-shell", () => ({
   DashboardShell: (p: { children: React.ReactNode }) => <div>{p.children}</div>,
 }));
+// Stateful useUrlParam stand-in (the detail tab now lives in the URL): real
+// React state so the tab toggles on click in tests.
+vi.mock("@/lib/use-url-state", async () => {
+  const { useState } = await import("react");
+  return {
+    useUrlParam: (_key: string, opts?: { defaultValue?: string }) => {
+      const [v, setV] = useState(opts?.defaultValue ?? "");
+      return [v, (next: string | null) => setV(next ?? "")] as const;
+    },
+  };
+});
 vi.mock("@/components/data-table/query-provider", () => ({
   withQueryClient: (C: (p: unknown) => React.ReactNode) => C,
 }));

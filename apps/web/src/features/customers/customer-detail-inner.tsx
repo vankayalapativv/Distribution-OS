@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { type ActionConfig } from "@/lib/api-client";
+import { useUrlParam } from "@/lib/use-url-state";
 import { DashboardShell } from "@/features/shell/dashboard-shell";
 import { useCan } from "@/features/shell/use-can";
 import { INFO_TABS } from "./customer-detail-sections";
@@ -30,7 +31,10 @@ export function CustomerDetailInner({
   const customer = override ?? initial;
   const [editOpen, setEditOpen] = useState(false);
   const [statusOpen, setStatusOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState<string>(INFO_TABS[0].key);
+  // Active tab lives in the URL (?tab=…) so Back/Forward and refresh restore it
+  // (and it's shareable). `history: "replace"` — switching tabs doesn't add a
+  // Back target, so Back still returns to the list, not through each tab.
+  const [activeTab, setActiveTab] = useUrlParam("tab", { defaultValue: INFO_TABS[0].key });
   const canEdit = useCan("action:customers.edit");
   const canCreateOrder = useCan("action:orders.create");
 

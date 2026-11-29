@@ -4,6 +4,7 @@ import { useCallback, useMemo, useState } from "react";
 import { Bug } from "lucide-react";
 import { DashboardShell } from "@/features/shell/dashboard-shell";
 import { PageHeader } from "@/components/page-header";
+import { useUrlState } from "@/lib/use-url-state";
 import { apiRequest, errorMessage } from "@/lib/api-client";
 import type {
   ErrorAssignee,
@@ -45,7 +46,12 @@ export function ErrorsView({
   const [source, setSource] = useState<(typeof SOURCES)[number]>("all");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // The open error lives in the URL (push) so the browser Back button closes the
+  // drawer and the error is shareable / survives refresh. (Status/source filters
+  // stay local for now — URL-backing them cleanly needs this view moved onto the
+  // TanStack-Query list stack first, since it fetches imperatively.)
+  const url = useUrlState();
+  const selectedId = url.get("error") || null;
 
   const refresh = useCallback(
     async (nextStatus = status, nextSource = source) => {
@@ -162,7 +168,7 @@ export function ErrorsView({
                 groups.map((g) => (
                   <tr
                     key={g.id}
-                    onClick={() => setSelectedId(g.id)}
+                    onClick={() => url.set({ error: g.id }, "push")}
                     className="cursor-pointer border-b border-border/60 last:border-0 hover:bg-accent/50"
                   >
                     <td className="px-4 py-3">
@@ -201,7 +207,7 @@ export function ErrorsView({
           groupId={selectedId}
           actionConfig={actionConfig}
           assignees={assignees}
-          onClose={() => setSelectedId(null)}
+          onClose={() => url.set({ error: null }, "replace")}
           onChanged={() => void refresh()}
         />
       ) : null}

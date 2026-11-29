@@ -37,6 +37,25 @@ vi.mock("./dues-card-filters", () => ({
   ),
 }));
 
+// Exec/city filters now live in the URL — stateful stand-in so the picks apply.
+vi.mock("@/lib/use-url-state", async () => {
+  const { useState } = await import("react");
+  return {
+    useUrlState: () => {
+      const [params, setParams] = useState<Record<string, string>>({});
+      return {
+        get: (k: string) => params[k] ?? "",
+        set: (patch: Record<string, string | null | undefined>) =>
+          setParams((p) => {
+            const n = { ...p };
+            for (const [k, v] of Object.entries(patch)) { if (v) n[k] = v; else delete n[k]; }
+            return n;
+          }),
+      };
+    },
+  };
+});
+
 import { DuesCard } from "./dues-card";
 
 const cfg = { apiBaseUrl: "x", authToken: "t" };

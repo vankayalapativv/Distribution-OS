@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import { PageHeader } from "@/components/page-header";
 import { withQueryClient } from "@/components/data-table/query-provider";
 import { DashboardShell } from "@/features/shell/dashboard-shell";
@@ -47,8 +47,11 @@ function AttendanceViewInner({
   const [tabParam, setTab] = useUrlParam("tab", { defaultValue: "monthly" });
   const tab = (tabParam as Tab) || "monthly";
 
-  const [month, setMonth] = useState(thisMonth());
-  const [date, setDate] = useState(todayYmd());
+  // The viewed month/day live in the URL too (alongside the tab) so Back/Forward,
+  // refresh and sharing restore the exact screen; `replace` keeps stepping out of
+  // the Back history.
+  const [month, setMonth] = useUrlParam("month", { defaultValue: thisMonth() });
+  const [date, setDate] = useUrlParam("date", { defaultValue: todayYmd() });
 
   const subtitle =
     role === "SUPER_ADMIN"
@@ -79,7 +82,7 @@ function AttendanceViewInner({
         {tab === "monthly" ? (
           <MonthNav
             month={month}
-            onShift={(by) => setMonth((m) => shiftMonth(m, by))}
+            onShift={(by) => setMonth(shiftMonth(month, by))}
             atCurrentMonth={month >= thisMonth()}
           />
         ) : (

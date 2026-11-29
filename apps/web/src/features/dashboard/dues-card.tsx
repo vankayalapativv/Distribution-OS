@@ -6,6 +6,7 @@
 import { useState } from "react";
 import dynamic from "next/dynamic";
 import { errorMessage, type ActionConfig } from "@/lib/api-client";
+import { useUrlState } from "@/lib/use-url-state";
 import { useDelayedTrue } from "@/lib/use-delayed-true";
 import { DuesFilters } from "./dues-card-filters";
 import { useDuesDrilldown } from "./use-dues-drilldown";
@@ -22,8 +23,11 @@ const DuesDrilldownDialog = dynamic(
 );
 
 export function DuesCard({ actionConfig }: Readonly<{ actionConfig: ActionConfig }>) {
-  const [executiveId, setExecutiveId] = useState("");
-  const [city, setCity] = useState("");
+  // Exec/city filters in the URL so Back/Forward, refresh and sharing restore the
+  // filtered card (the bucket drill-down below already lives in the URL too).
+  const url = useUrlState();
+  const executiveId = url.get("exec");
+  const city = url.get("city");
   const { cities, salesExecutives, summary } = useDuesData(actionConfig, executiveId, city);
   const data = summary.data;
   const drill = useDuesDrilldown(actionConfig, { executiveId, city }, data?.buckets ?? []);
@@ -43,8 +47,8 @@ export function DuesCard({ actionConfig }: Readonly<{ actionConfig: ActionConfig
         city={city}
         salesExecutives={salesExecutives}
         cities={cities}
-        onExec={(v) => { setExecutiveId(v); setCity(""); }} // reset city — may not belong to the new SE
-        onCity={setCity}
+        onExec={(v) => url.set({ exec: v || null, city: null }, "replace")} // reset city — may not belong to the new SE
+        onCity={(v) => url.set({ city: v || null }, "replace")}
       />
 
       {!showSkeleton && (summary.isError || !data) ? (

@@ -22,6 +22,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { apiGet, type ActionConfig } from "@/lib/api-client";
+import { useUrlParam } from "@/lib/use-url-state";
 import { litres as fmtLitres, rupees } from "@/lib/format";
 import { IncentiveEditDialog } from "./incentive-edit-dialog";
 import type { IncentiveRow, IncentivesResponse } from "./incentives-api";
@@ -40,12 +41,16 @@ function SummaryCard({ label, value }: { readonly label: string; readonly value:
 }
 
 function IncentivesPanelInner({ actionConfig }: { readonly actionConfig: ActionConfig }) {
-  const [selectedMonth, setSelectedMonth] = useState<Date>(() => startOfMonth(new Date()));
   const [editing, setEditing] = useState<IncentiveRow | null>(null);
 
-  const monthStr = format(selectedMonth, "yyyy-MM");
+  // The selected month lives in the URL (?month=YYYY-MM) so Back/Forward,
+  // refresh and sharing restore it. `replace` — stepping months doesn't pollute
+  // the browser Back history.
+  const curMonth = format(startOfMonth(new Date()), "yyyy-MM");
+  const [monthStr, setMonthStr] = useUrlParam("month", { defaultValue: curMonth });
+  const selectedMonth = startOfMonth(new Date(`${monthStr}-01T00:00:00`));
   const label = format(selectedMonth, "MMMM yyyy");
-  const isCurrent = startOfMonth(new Date()).getTime() === selectedMonth.getTime();
+  const isCurrent = monthStr === curMonth;
 
   const query = useQuery({
     queryKey: ["incentives", monthStr],
@@ -63,17 +68,17 @@ function IncentivesPanelInner({ actionConfig }: { readonly actionConfig: ActionC
       {/* Month navigator */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
-          <Button variant="outline" size="icon" className="size-8" onClick={() => setSelectedMonth((d) => subMonths(d, 1))} aria-label="Previous month">
+          <Button variant="outline" size="icon" className="size-8" onClick={() => setMonthStr(format(subMonths(selectedMonth, 1), "yyyy-MM"))} aria-label="Previous month">
             <ChevronLeft className="size-4" />
           </Button>
           <span className="min-w-[9rem] text-center text-sm font-semibold text-foreground">{label}</span>
-          <Button variant="outline" size="icon" className="size-8" onClick={() => setSelectedMonth((d) => addMonths(d, 1))} aria-label="Next month">
+          <Button variant="outline" size="icon" className="size-8" onClick={() => setMonthStr(format(addMonths(selectedMonth, 1), "yyyy-MM"))} aria-label="Next month">
             <ChevronRight className="size-4" />
           </Button>
           {isCurrent ? (
             <span className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Current</span>
           ) : (
-            <button type="button" className="text-xs font-medium text-primary hover:underline" onClick={() => setSelectedMonth(startOfMonth(new Date()))}>
+            <button type="button" className="text-xs font-medium text-primary hover:underline" onClick={() => setMonthStr(curMonth)}>
               This month
             </button>
           )}

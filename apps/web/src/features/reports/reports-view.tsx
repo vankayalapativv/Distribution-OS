@@ -6,8 +6,7 @@
  * detail is fetched on demand when its card opens — a chart above its table —
  * scoped to the chosen brand, with its own Excel / PDF download.
  */
-import { useState } from "react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { keepPreviousData, useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { ChevronLeft, Info } from "lucide-react";
 import { withQueryClient } from "@/components/data-table/query-provider";
@@ -24,6 +23,7 @@ import {
   type ReportSlice,
 } from "./reports-api";
 import { ReportsRangePicker, todayRange } from "./reports-range-picker";
+import { useUrlState } from "@/lib/use-url-state";
 import {
   ALL_TIME_KEYS,
   CHART_KIND,
@@ -126,14 +126,19 @@ function ReportDetail({
 
 function ReportsViewInner({ actionConfig, role }: { readonly actionConfig: ActionConfig; readonly role: string }) {
   const canExportForCa = role === "SUPER_ADMIN" || role === "ACCOUNTANT";
-  const [range, setRange] = useState<ReportRange>(() => todayRange());
+  // Date range in the URL (?from=&to=) so Back/Forward, refresh and sharing
+  // restore it; `replace` keeps range changes out of the Back history.
+  const url = useUrlState();
+  const defRange = todayRange();
+  const range: ReportRange = { from: url.get("from") || defRange.from, to: url.get("to") || defRange.to };
+  const setRange = (r: ReportRange) => url.set({ from: r.from, to: r.to }, "replace");
 
   // Each detail view is encoded in the URL (?view=…) so the BROWSER back button
   // returns to the card list instead of leaving the Reports page, and a detail
   // view survives a refresh / is shareable. The in-page "All reports" button
-  // uses router.back() for the same single-step-back behaviour.
+  // uses router.back() for the same single-step-back behaviour. Opening a view
+  // MERGES into the URL (push) so it preserves the current ?from/?to range.
   const router = useRouter();
-  const pathname = usePathname();
   const searchParams = useSearchParams();
   const view = searchParams.get("view");
   const caOpen = view === "gst";
@@ -142,7 +147,7 @@ function ReportsViewInner({ actionConfig, role }: { readonly actionConfig: Actio
   const selected: Selected | null =
     view === "report" && reportKey ? { key: reportKey as ReportKey, brand: searchParams.get("brand") ?? "all" } : null;
 
-  const openView = (qs: string) => router.push(`${pathname}?${qs}`);
+  const openView = (patch: Record<string, string | null>) => url.set(patch, "push");
   const goBack = () => router.back();
 
   const summaryQuery = useQuery({
@@ -208,9 +213,9 @@ function ReportsViewInner({ actionConfig, role }: { readonly actionConfig: Actio
           summary={summary.summary}
           brands={brands}
           brandTeasers={brandTeasers}
-          onOpen={(key, brand) => openView(`view=report&key=${encodeURIComponent(key)}&brand=${encodeURIComponent(brand)}`)}
-          onOpenCaExport={canExportForCa ? () => openView("view=gst") : undefined}
-          onOpenProfit={() => openView("view=profit")}
+          onOpen={(key, brand) => openView({ view: "report", key, brand })}
+          onOpenCaExport={canExportForCa ? () => openView({ view: "gst", key: null, brand: null }) : undefined}
+          onOpenProfit={() => openView({ view: "profit", key: null, brand: null })}
         />
       );
     return <ReportsSkeleton />;

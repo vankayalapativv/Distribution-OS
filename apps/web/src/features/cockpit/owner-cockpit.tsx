@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { useUrlParam } from "@/lib/use-url-state";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -47,7 +48,10 @@ function StatusPill({ s }: { s: string }) {
 }
 
 export function OwnerCockpit({ initial }: { initial: Ent[] }) {
-  const [tab, setTab] = useState("pending");
+  // Active tab in the URL (?tab=) so Back/Forward + refresh restore it; the
+  // existing load effect already re-fetches when it changes. `replace` keeps
+  // tab switches out of the Back history.
+  const [tab, setTab] = useUrlParam("tab", { defaultValue: "pending" });
   const [list, setList] = useState<Ent[]>(initial);
   const [loading, setLoading] = useState(false);
   const [detail, setDetail] = useState<Detail | null>(null);

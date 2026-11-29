@@ -14,6 +14,7 @@ import {
   type ExpenseClaim,
 } from "./expense-claims";
 import { pickFromCamera, pickFromGallery } from "./photo-picker";
+import { downscalePhoto } from "./resize-photo";
 
 /** Today's date as "YYYY-MM-DD" in IST — the business day the rest of the system
  *  uses (the API derives dates from `now() at time zone 'Asia/Kolkata'`). Using
@@ -79,7 +80,7 @@ export function useClaimForm() {
   async function pickReceipt(from: "camera" | "gallery") {
     const res = from === "camera" ? await pickFromCamera() : await pickFromGallery(1);
     if (res.error) setError(res.error);
-    else if (res.photos[0]) { setReceiptUri(res.photos[0].uri); setError(null); }
+    else if (res.photos[0]) { setReceiptUri(await downscalePhoto(res.photos[0].uri)); setError(null); }
   }
 
   async function save() {

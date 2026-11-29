@@ -47,6 +47,7 @@ vi.mock("./expense-claims", () => ({
   resubmitClaim: (...a: unknown[]) => h.resubmit(...a),
 }));
 vi.mock("./photo-picker", () => ({ pickFromCamera: () => h.camera(), pickFromGallery: () => h.gallery() }));
+vi.mock("./resize-photo", () => ({ downscalePhoto: (uri: string) => Promise.resolve(uri) }));
 
 beforeEach(() => {
   h.token.value = "tok"; h.params.value = {}; h.cache.value = []; h.editClaim.value = undefined; h.editState.loading = false; h.editState.error = false; h.cats.data = [{ id: "c1", name: "Fuel" }]; h.cats.isPending = false;

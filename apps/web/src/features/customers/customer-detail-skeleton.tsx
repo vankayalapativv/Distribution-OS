@@ -23,30 +23,32 @@ function InfoCardSkeleton() {
 
 /**
  * Loading skeleton for the customer detail body (header → tab bar → Details
- * cards). The tab labels are rendered as REAL static text — they never come
- * from the server — so only the header and the fetched content shimmer. Shared
- * by the route-level loading.tsx and the client loader's cache-miss state so
- * the two always match. Callers wrap this in the dashboard shell.
+ * cards), mirroring the real `CustomerDetailHeader` (title + status/exec/code +
+ * the single ⋮ menu; no breadcrumb — those were removed app-wide). When a
+ * `name` is handed in (seeded by whichever page linked here), the title renders
+ * as REAL text and only the not-yet-loaded parts shimmer — a context-aware
+ * skeleton. The tab labels are always real static text. Shared by the
+ * route-level loading.tsx and the client loader's cache-miss state so the two
+ * always match. Callers wrap this in the dashboard shell.
  */
-export function CustomerDetailBodySkeleton() {
+export function CustomerDetailBodySkeleton({ name }: { readonly name?: string }) {
   return (
     <>
-      {/* Header: breadcrumb, title, status/exec/code, actions */}
-      <div>
-        <Skeleton className="h-3 w-52" />
-        <div className="mt-3 flex items-start justify-between gap-4">
-          <div className="flex flex-col gap-2">
-            <Skeleton className="h-7 w-64" />
-            <div className="flex items-center gap-3">
-              <Skeleton className="h-5 w-16 rounded-full" />
-              <Skeleton className="h-4 w-24" />
-            </div>
-          </div>
-          <div className="flex gap-2">
-            <Skeleton className="h-9 w-28 rounded-md" />
-            <Skeleton className="h-9 w-20 rounded-md" />
+      {/* Header — mirrors CustomerDetailHeader (title + subtitle + ⋮ action). */}
+      <div className="flex items-center justify-between">
+        <div>
+          {name ? (
+            <h2 className="text-2xl font-semibold">{name}</h2>
+          ) : (
+            <Skeleton className="h-8 w-64" />
+          )}
+          <div className="mt-1.5 flex items-center gap-3">
+            <Skeleton className="h-5 w-16 rounded-full" />
+            <Skeleton className="h-4 w-24" />
+            <Skeleton className="h-4 w-16" />
           </div>
         </div>
+        <Skeleton className="h-9 w-9 rounded-md" />
       </div>
 
       {/* Tab bar — static labels (mirrors CustomerDetailTabBar), first active. */}

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { cacheCustomerHint } from "@/features/customers/customers-cache";
 import type { Task } from "./tasks-api";
 import { PRIORITY_CLASSES, STATUS_CLASSES, STATUS_LABELS, formatDate, formatReminder, isOverdue } from "./tasks-shared";
 
@@ -15,7 +16,13 @@ export function TaskDetailMeta({ task }: { readonly task: Task }) {
       </div>
 
       {task.customerId ? (
-        <Link href={`/customers/${task.customerId}`} className="text-sm text-primary hover:underline">↗ {task.customerName}</Link>
+        <Link
+          href={`/customers/${task.customerId}`}
+          onClick={() => cacheCustomerHint(task.customerId, task.customerName)}
+          className="text-sm text-primary hover:underline"
+        >
+          ↗ {task.customerName}
+        </Link>
       ) : null}
 
       {task.remindAt ? (

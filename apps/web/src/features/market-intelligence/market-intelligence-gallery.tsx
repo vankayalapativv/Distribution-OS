@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { cacheCustomerHint } from "@/features/customers/customers-cache";
 import { useMemo, useState, type Dispatch, type SetStateAction } from "react";
 import { Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -97,6 +98,7 @@ export function MarketIntelligenceGallery({
               <div className="mb-3 flex items-baseline gap-2">
                 <Link
                   href={`/customers/${custId}`}
+                  onClick={() => cacheCustomerHint(custId, group.name)}
                   className="text-sm font-semibold text-primary hover:underline"
                 >
                   {group.name}

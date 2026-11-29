@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { cacheCustomerHint } from "@/features/customers/customers-cache";
 import { litresLabel, type CustomerRow } from "./metrics-helpers";
 
 export type VisitOrder = { id: string; code: string; litres: number };
@@ -37,6 +38,7 @@ export function CustomerName({ row }: Readonly<{ row: CustomerRow }>) {
   return (
     <Link
       href={`/customers/${id}`}
+      onClick={() => cacheCustomerHint(id, name)}
       className="block text-sm font-semibold text-foreground transition-colors hover:text-primary hover:underline"
     >
       {name}

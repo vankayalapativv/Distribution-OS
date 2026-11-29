@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { cacheCustomerHint } from "@/features/customers/customers-cache";
 import { Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { MarketNote, MarketNoteItem } from "./market-intelligence-api";
@@ -46,6 +47,7 @@ export function MarketIntelligenceNotes({ notes, onEdit, onDelete }: NotesProps)
                   {note.customerName && (
                     <Link
                       href={`/customers/${note.customerId}`}
+                      onClick={() => cacheCustomerHint(note.customerId, note.customerName)}
                       className="rounded-full bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700 ring-1 ring-blue-600/20 hover:underline"
                     >
                       {note.customerName}

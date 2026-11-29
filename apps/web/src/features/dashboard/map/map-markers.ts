@@ -4,6 +4,7 @@ import {
   type BandMeta, type ChipStyle, type MapCustomer,
 } from "./map-helpers";
 import { escapeHtml } from "./map-tooltip";
+import { cacheCustomerHint } from "@/features/customers/customers-cache";
 
 /** A small rounded staleness pill. */
 function chipSpan(s: ChipStyle): string {
@@ -16,6 +17,9 @@ function chipSpan(s: ChipStyle): string {
  *  "₹<outstanding> due · <bucket label>" (₹ coloured by bucket, grey "No dues"),
  *  then last-order / last-collection activity chips. */
 export function customerPopupInner(c: MapCustomer, meta: BandMeta): string {
+  // Popups are raw HTML (no React onClick) — seed the name hint as the marker
+  // builds, so clicking the link opens the profile with an instant header.
+  cacheCustomerHint(c.id, c.name);
   const rows = [
     `<a href="/customers/${encodeURIComponent(c.id)}" style="font-weight:700;font-size:13px;color:#2563eb;text-decoration:none">${escapeHtml(c.name)}</a>`,
   ];

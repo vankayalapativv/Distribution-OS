@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { cacheCustomerHint } from "@/features/customers/customers-cache";
 import { PageHeader } from "@/components/page-header";
 import { DashboardShell } from "@/features/shell/dashboard-shell";
 import { useCan } from "@/features/shell/use-can";
@@ -41,7 +42,11 @@ export function CollectionDetailView({
           subtitle={
             <>
               {collection.customerId ? (
-                <Link href={`/customers/${collection.customerId}`} className="font-medium text-primary hover:underline">
+                <Link
+                  href={`/customers/${collection.customerId}`}
+                  onClick={() => cacheCustomerHint(collection.customerId, collection.customerName)}
+                  className="font-medium text-primary hover:underline"
+                >
                   {collection.customerName ?? "Unknown customer"}
                 </Link>
               ) : (

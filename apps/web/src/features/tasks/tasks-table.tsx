@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { cacheCustomerHint } from "@/features/customers/customers-cache";
 import type { Task } from "./tasks-api";
 import {
   PRIORITY_CLASSES,
@@ -70,7 +71,10 @@ export function TasksTable({ tasks, onOpen }: TasksTableProps) {
                   {task.customerId ? (
                     <Link
                       href={`/customers/${task.customerId}`}
-                      onClick={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        cacheCustomerHint(task.customerId, task.customerName);
+                      }}
                       className="text-primary hover:underline"
                     >
                       {task.customerName}

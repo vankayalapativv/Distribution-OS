@@ -1,6 +1,7 @@
 import type { MapMarker } from "vardhan-maps/react";
 import { bucketColor, type BandMeta, type MapCustomer } from "@/features/dashboard/map/map-helpers";
 import { customerDotPopup, customerPopupInner } from "@/features/dashboard/map/map-markers";
+import { cacheCustomerHint } from "@/features/customers/customers-cache";
 import { formatTime, litres, rupees } from "@/lib/format";
 import type { TrackingCheckin } from "./tracking-api";
 
@@ -71,11 +72,13 @@ export function checkinMarkers(checkins: TrackingCheckin[], customersById: Map<s
       ? `<span style="color:${PLANNED};font-weight:600">Planned</span>`
       : `<span style="color:${UNPLANNED};font-weight:600">Unplanned</span>`;
     const matched = customersById.get(c.customerId);
-    // Full customer block when we have the mapped customer; otherwise just the
-    // linked name (still the only customer link — no separate button).
+    // Seed the name hint so the popup link opens the profile with an instant
+    // header (raw HTML, no React onClick). The matched branch seeds via
+    // customerPopupInner; the unmatched one needs it explicitly.
     const customerBlock = matched
       ? customerPopupInner(matched, meta)
-      : `<a href="/customers/${encodeURIComponent(c.customerId)}" style="font-weight:700;font-size:13px;color:#2563eb;text-decoration:none">${esc(c.customerName)}</a>`;
+      : (cacheCustomerHint(c.customerId, c.customerName),
+        `<a href="/customers/${encodeURIComponent(c.customerId)}" style="font-weight:700;font-size:13px;color:#2563eb;text-decoration:none">${esc(c.customerName)}</a>`);
     const popup = `<div style="min-width:200px">
       ${customerBlock}
       <div style="border-top:1px solid #e2e8f0;margin:8px 0"></div>

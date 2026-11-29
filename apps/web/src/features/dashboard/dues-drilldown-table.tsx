@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { cacheCustomerHint } from "@/features/customers/customers-cache";
 import {
   Table,
   TableBody,
@@ -65,6 +66,7 @@ export function DuesTable({ rows }: Readonly<{ rows: DuesCustomerRow[] }>) {
               <TableCell className="font-medium">
                 <Link
                   href={`/customers/${r.customerId}`}
+                  onClick={() => cacheCustomerHint(r.customerId, r.customerName)}
                   className="block text-foreground transition-colors hover:text-primary hover:underline"
                 >
                   {r.customerName}

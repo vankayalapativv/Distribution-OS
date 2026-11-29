@@ -5,7 +5,7 @@ import { DashboardShell } from "@/features/shell/dashboard-shell";
 import { withQueryClient } from "@/components/data-table/query-provider";
 import { apiGet, type ActionConfig } from "@/lib/api-client";
 import { CustomerDetailBodySkeleton } from "./customer-detail-skeleton";
-import { getCachedCustomer } from "./customers-cache";
+import { getCachedCustomer, getCachedCustomerName } from "./customers-cache";
 import { CustomerDetailInner } from "./customer-detail-inner";
 import { type CustomerDetailRole } from "./customer-detail-tabs";
 import type { Customer } from "./customers-api";
@@ -45,7 +45,7 @@ function CustomerDetailLoader({
           This customer could not be loaded. It may have been removed, or you may not have access.
         </div>
       ) : (
-        <CustomerDetailBodySkeleton />
+        <CustomerDetailBodySkeleton name={getCachedCustomerName(customerId)} />
       )}
     </DashboardShell>
   );

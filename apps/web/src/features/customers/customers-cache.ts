@@ -18,3 +18,22 @@ export function cacheCustomer(customer: Customer): void {
 export function getCachedCustomer(id: string): Customer | undefined {
   return cache.get(id);
 }
+
+/**
+ * Lightweight name-only hand-off for the many entry points that link to the
+ * customer page but hold only `{ id, name }` (tasks, order/collection detail,
+ * dashboard rows + dues, market-intelligence, map popups). Seeding this on
+ * click lets the detail header show the real name immediately while the rest
+ * (status, exec, code, Details cards) shimmers — a context-aware skeleton
+ * instead of a blank one. The full-customer cache (list → detail) still wins.
+ */
+const nameHints = new Map<string, string>();
+
+export function cacheCustomerHint(id: string | null | undefined, name: string | null | undefined): void {
+  if (id && name) nameHints.set(id, name);
+}
+
+/** The best name we have for an id: the full cached customer's, else a hint. */
+export function getCachedCustomerName(id: string): string | undefined {
+  return cache.get(id)?.legalName ?? nameHints.get(id);
+}

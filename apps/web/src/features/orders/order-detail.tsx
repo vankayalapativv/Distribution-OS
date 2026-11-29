@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { cacheCustomerHint } from "@/features/customers/customers-cache";
 import { useRouter } from "next/navigation";
 import { ReceiptText } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -42,7 +43,11 @@ export function OrderDetailView({ order, role }: OrderDetailProps) {
         subtitle={
           <>
             {order.customerId ? (
-              <Link href={`/customers/${order.customerId}`} className="font-medium text-primary hover:underline">
+              <Link
+                href={`/customers/${order.customerId}`}
+                onClick={() => cacheCustomerHint(order.customerId, order.customerName)}
+                className="font-medium text-primary hover:underline"
+              >
                 {order.customerName ?? "Unknown customer"}
               </Link>
             ) : (

@@ -1,26 +1,29 @@
-import { useQuery } from "@tanstack/react-query";
 import { useFocusEffect } from "expo-router";
 import { useCallback, useMemo, useState } from "react";
 import { useAuth } from "./auth";
+import { useCachedQuery } from "./use-cached-query";
 import { fetchAvailableStock, type AvailableStock } from "./stock";
 
 /**
- * Backs the Stock screen. Online-only by design (fresh on every open): a plain
- * query with no disk cache, refetched whenever the tab gains focus. Holds the
- * search term and the instant client-side name/brand filter.
+ * Backs the Stock screen. Reads through the SQLite cache so a revisit paints the
+ * last-synced stock INSTANTLY (no skeleton) and then revalidates in the
+ * background — and still shows data offline. Refetches on focus to stay live.
+ * Holds the search term and the instant client-side name/brand filter.
  */
 export function useAvailableStock() {
   const token = useAuth((s) => s.token);
   const [search, setSearch] = useState("");
 
-  const query = useQuery<AvailableStock>({
+  const query = useCachedQuery<AvailableStock>({
     queryKey: ["available-stock"],
-    queryFn: () => fetchAvailableStock(token),
+    cacheKey: "available-stock",
+    fetcher: () => fetchAvailableStock(token),
     enabled: Boolean(token),
     staleTime: 0,
   });
 
-  // Refetch on focus so the tab always shows live stock when opened.
+  // Refetch on focus so the tab shows live stock when opened — non-blocking now,
+  // because the cache seed keeps the list on screen while it revalidates.
   const refetch = query.refetch;
   useFocusEffect(
     useCallback(() => {

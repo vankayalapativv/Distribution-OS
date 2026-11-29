@@ -7,10 +7,10 @@ import type { AvailableStock, StockProduct } from "./stock";
 const fetchAvailableStock = vi.fn();
 const h = vi.hoisted(() => {
   const state = { data: undefined as unknown };
-  const useQuery = vi.fn((_c: unknown) => ({ data: state.data, refetch: () => undefined }));
-  return { state, useQuery };
+  const useCachedQuery = vi.fn((_c: unknown) => ({ data: state.data, refetch: () => undefined }));
+  return { state, useCachedQuery };
 });
-vi.mock("@tanstack/react-query", () => ({ useQuery: (c: unknown) => h.useQuery(c) }));
+vi.mock("./use-cached-query", () => ({ useCachedQuery: (c: unknown) => h.useCachedQuery(c) }));
 vi.mock("expo-router", () => ({ useFocusEffect: (cb: () => void) => React.useEffect(() => cb(), [cb]) }));
 vi.mock("./auth", () => ({ useAuth: (sel: (s: { token: string }) => unknown) => sel({ token: "tok" }) }));
 vi.mock("./stock", () => ({ fetchAvailableStock: (...a: unknown[]) => fetchAvailableStock(...a) }));
@@ -21,11 +21,11 @@ const prod = (name: string, brand: string | null): StockProduct => ({
 afterEach(() => { vi.clearAllMocks(); h.state.data = undefined; });
 
 describe("useAvailableStock", () => {
-  it("configures the query and fetches on focus", () => {
+  it("configures the cached query and fetches on focus", () => {
     renderHook(() => useAvailableStock());
-    const cfg = h.useQuery.mock.calls.at(-1)![0] as { queryKey: unknown[]; enabled: boolean; queryFn: () => unknown };
-    expect(cfg).toMatchObject({ queryKey: ["available-stock"], enabled: true });
-    cfg.queryFn();
+    const cfg = h.useCachedQuery.mock.calls.at(-1)![0] as { queryKey: unknown[]; cacheKey: string; enabled: boolean; fetcher: () => unknown };
+    expect(cfg).toMatchObject({ queryKey: ["available-stock"], cacheKey: "available-stock", enabled: true });
+    cfg.fetcher();
     expect(fetchAvailableStock).toHaveBeenCalledWith("tok");
   });
 

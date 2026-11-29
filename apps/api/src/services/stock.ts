@@ -247,24 +247,28 @@ export interface AvailableStock {
  * filters by name/brand and expands rows locally.
  */
 export async function listAvailableStock(sql: SqlClient): Promise<AvailableStock> {
-  const godownRows = await sql`
-    /* available_stock_godowns */
-    select l.id as "locationId", l.name as "locationName"
-    from stock_locations l
-    where l.status = 'active'
-    order by l.name
-  `;
-  const rows = await sql`
-    /* available_stock_balances */
-    select p.id as "productId", p.product_name as "productName", p.brand, p.unit,
-           (select ps.segment from product_segments ps where ps.product_id = p.id order by ps.segment limit 1) as segment,
-           sb.pack_size_litres as "packSizeLitres", sb.location_id as "locationId",
-           sb.qty_units as "qtyUnits"
-    from stock_balances sb
-    join products p on p.id = sb.product_id and p.status = 'active'
-    where sb.qty_units > 0
-    order by p.product_name, sb.pack_size_litres
-  `;
+  // The godown list and the balances are independent — run them in parallel so
+  // the Stock tab waits on one round-trip to Singapore, not two back-to-back.
+  const [godownRows, rows] = await Promise.all([
+    sql`
+      /* available_stock_godowns */
+      select l.id as "locationId", l.name as "locationName"
+      from stock_locations l
+      where l.status = 'active'
+      order by l.name
+    `,
+    sql`
+      /* available_stock_balances */
+      select p.id as "productId", p.product_name as "productName", p.brand, p.unit,
+             (select ps.segment from product_segments ps where ps.product_id = p.id order by ps.segment limit 1) as segment,
+             sb.pack_size_litres as "packSizeLitres", sb.location_id as "locationId",
+             sb.qty_units as "qtyUnits"
+      from stock_balances sb
+      join products p on p.id = sb.product_id and p.status = 'active'
+      where sb.qty_units > 0
+      order by p.product_name, sb.pack_size_litres
+    `,
+  ]);
 
   const godowns = godownRows.map((g) => ({ id: str(g.locationId), name: str(g.locationName) }));
   const godownOrder = godowns.map((g) => g.id);

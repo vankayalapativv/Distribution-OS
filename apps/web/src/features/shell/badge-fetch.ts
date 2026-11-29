@@ -32,14 +32,33 @@ const EMPTY: BadgeCountsPayload = {
 };
 
 let inFlight: Promise<BadgeCountsPayload> | null = null;
+let cached: { at: number; value: BadgeCountsPayload } | null = null;
 
-export async function fetchBadgeCounts(): Promise<BadgeCountsPayload> {
+// Short freshness window. The three islands that poll these counts — the sidebar
+// badges (60s), the sound notifier (20s) and the Claims button (60s) — each live
+// in their own QueryClient, so React Query can't de-dupe across them. A tiny TTL
+// here coalesces every caller (including the mount-time flurry that used to
+// occasionally fire /api/badge-counts twice) onto a single network hit, while
+// staying far below the shortest poll interval (20s) so no consumer ever sees
+// stale counts in practice.
+const TTL_MS = 10_000;
+
+/**
+ * @param opts.fresh  Skip the TTL cache read and force a network poll. The sound
+ *   notifier passes this: its whole job is to spot a COUNT rising between polls,
+ *   so it must never be served a cached snapshot. Display consumers (sidebar,
+ *   Claims button) omit it and share the cached value.
+ */
+export async function fetchBadgeCounts(opts?: { fresh?: boolean }): Promise<BadgeCountsPayload> {
+  if (!opts?.fresh && cached && Date.now() - cached.at < TTL_MS) return cached.value;
   if (inFlight) return inFlight;
   inFlight = (async () => {
     try {
       const res = await fetch("/api/badge-counts", { cache: "no-store" });
       if (!res.ok) return EMPTY;
-      return { ...EMPTY, ...((await res.json()) as Partial<BadgeCountsPayload>) };
+      const value = { ...EMPTY, ...((await res.json()) as Partial<BadgeCountsPayload>) };
+      cached = { at: Date.now(), value };
+      return value;
     } catch {
       return EMPTY;
     }
@@ -47,4 +66,11 @@ export async function fetchBadgeCounts(): Promise<BadgeCountsPayload> {
     inFlight = null;
   });
   return inFlight;
+}
+
+/** Drop the cached counts so the next call re-fetches immediately — used by the
+ *  BADGE_REFRESH event (a mutation elsewhere) so a close/create reflects at once
+ *  instead of waiting out the TTL. */
+export function invalidateBadgeCounts(): void {
+  cached = null;
 }

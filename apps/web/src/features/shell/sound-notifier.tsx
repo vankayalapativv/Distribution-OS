@@ -225,7 +225,9 @@ export function SoundNotifier() {
     }
     async function tick() {
       try {
-        const d = await fetchBadgeCounts();
+        // Always fresh: the chime fires on a COUNT rising between polls, so a
+        // cached snapshot would hide the rise.
+        const d = await fetchBadgeCounts({ fresh: true });
         const o = d.ordersNew ?? 0;
         const c = d.collectionsNew ?? 0;
         const v = d.visitsNew ?? 0;

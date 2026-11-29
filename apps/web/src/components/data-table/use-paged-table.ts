@@ -134,6 +134,10 @@ export function usePagedTable<T>(opts: UsePagedTableOptions<T>) {
     table,
     rows,
     total,
+    /** Raw server response — lets a caller read extra fields the endpoint returns
+     *  alongside `{ <rowsKey>, total }` (e.g. a pending-count badge) without a
+     *  second request. */
+    response: query.data as Record<string, unknown> | undefined,
     pageCount: Math.max(1, Math.ceil(total / pagination.pageSize)),
     pageSize: pagination.pageSize,
     isLoading: query.isLoading,

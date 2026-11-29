@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { redirect } from "next/navigation";
 import type { Role } from "@distribution-os/shared";
 import { getAuthToken } from "./server-session";
@@ -38,7 +39,11 @@ const ROLE_DASHBOARD: Record<AppRole, string> = {
   LOGISTICS: "/api/auth/logout?error=no_web_access",
 };
 
-export async function getSessionRole(): Promise<MeAuthContext | null> {
+// Memoized per server render: a single navigation resolves `/me` in BOTH the
+// dashboard layout and the page component (plus any guard), which previously made
+// that many ~290ms API round-trips back-to-back on every page. React `cache()`
+// collapses them to one `/me` call per request (same pattern as `mintJwt`).
+export const getSessionRole = cache(async (): Promise<MeAuthContext | null> => {
   const token = await getAuthToken();
 
   if (!token) {
@@ -60,7 +65,7 @@ export async function getSessionRole(): Promise<MeAuthContext | null> {
   } catch {
     return null;
   }
-}
+});
 
 export async function requireSessionRole(): Promise<MeAuthContext> {
   const auth = await getSessionRole();

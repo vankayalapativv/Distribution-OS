@@ -124,7 +124,13 @@ export const collectionsRoutes = new Hono<ApiEnv>()
       },
     );
     return c.json(
-      success(c, { collections: result.rows, total: result.total, page: result.page, pageSize: result.pageSize }),
+      success(c, {
+        collections: result.rows,
+        total: result.total,
+        pendingTotal: result.pendingTotal,
+        page: result.page,
+        pageSize: result.pageSize,
+      }),
     );
   })
 

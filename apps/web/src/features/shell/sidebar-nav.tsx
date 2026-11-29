@@ -9,7 +9,7 @@ import { buildNavSections, type DashboardRole, type NavKey } from "./dashboard-n
 import { useServerPermissions } from "./permissions-context";
 import { useSidebarCollapsed } from "./sidebar-state";
 import { BADGE_REFRESH_EVENT } from "./badge-refresh";
-import { fetchBadgeCounts, type BadgeCountsPayload } from "./badge-fetch";
+import { fetchBadgeCounts, invalidateBadgeCounts, type BadgeCountsPayload } from "./badge-fetch";
 
 // The subset of badge counts the sidebar reads — derived from the single source
 // (BadgeCountsPayload) so a new count field can't drift out of sync here.
@@ -84,7 +84,12 @@ function SidebarNavInner({
   // waiting for the 60s poll — it lives in its own QueryClient, unreachable by
   // the pages' invalidateQueries.
   useEffect(() => {
-    const onRefresh = () => void refetch();
+    // Bypass the short fetch cache so a mutation (alert close, task change) shows
+    // immediately rather than waiting out the TTL window.
+    const onRefresh = () => {
+      invalidateBadgeCounts();
+      void refetch();
+    };
     window.addEventListener(BADGE_REFRESH_EVENT, onRefresh);
     return () => window.removeEventListener(BADGE_REFRESH_EVENT, onRefresh);
   }, [refetch]);

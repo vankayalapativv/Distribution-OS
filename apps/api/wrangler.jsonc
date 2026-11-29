@@ -12,6 +12,14 @@
   "routes": [
     { "pattern": "api.distributionos.vardhansystems.in", "custom_domain": true }
   ],
+  // Smart Placement (2026-11-30): run the Worker NEAR Neon instead of at the edge
+  // nearest the user. Every request makes several DB round-trips, and the Worker↔Neon
+  // hop was ~215ms (Worker on an India edge, Neon in a distant region) — measured
+  // /api/health (no DB) 75ms vs /api/status (1 query) 370ms. Placing the Worker by the
+  // DB collapses each DB hop to ~5ms; the user→Worker leg grows ~one RTT, a net win
+  // because the heavy authed endpoints make multiple DB hops. Reverts instantly by
+  // removing this block. See docs/WEB-PERF-2026-11-30.md (S1).
+  "placement": { "mode": "smart" },
   "compatibility_date": "2026-07-03",
   // global_fetch_strictly_public: make fetch() to our MCP Worker (and any other
   // same-account workers.dev host) go out to the public edge instead of being

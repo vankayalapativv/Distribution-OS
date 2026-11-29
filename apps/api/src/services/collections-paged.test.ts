@@ -26,6 +26,7 @@ describe("listCollectionsPaged", () => {
   test("returns mapped rows + total, default page size 8", async () => {
     const sql = fakeSql({
       list_collections_paged_count: () => [{ total: 30 }],
+      list_collections_pending_count: () => [{ total: 4 }],
       list_collections_paged: () => [
         {
           id: "col1", collectionCode: "COL-1", collectionDate: new Date("2026-07-20T00:00:00Z"),
@@ -36,9 +37,12 @@ describe("listCollectionsPaged", () => {
     });
     const res = await listCollectionsPaged(sql, CTX, {});
     expect(res.total).toBe(30);
+    expect(res.pendingTotal).toBe(4);
     expect(res.pageSize).toBe(8);
     expect(res.rows[0]).toMatchObject({ id: "col1", collectionCode: "COL-1", accountantApprovalStatus: "pending" });
     expect(sql.calls.list_collections_paged).toEqual([8, 0]);
+    // The global pending count ignores the UI filters (no bound params).
+    expect(sql.calls.list_collections_pending_count).toEqual([]);
   });
 
   test("binds status + %search% + date range + limit/offset", async () => {

@@ -8,13 +8,16 @@ const url = {
 };
 vi.mock("@/components/data-table/use-table-url-state", () => ({ useTableUrlState: () => url }));
 vi.mock("@/components/data-table/use-paged-table", () => ({
-  usePagedTable: () => ({ table: {}, total: 5, pageCount: 1, pageSize: 8, isLoading: false, showSkeleton: false, error: null }),
+  // The pending-tab count now rides in the paged response (response.pendingTotal).
+  usePagedTable: () => ({
+    table: {}, total: 5, pageCount: 1, pageSize: 8, isLoading: false, showSkeleton: false, error: null,
+    response: { pendingTotal: 3 },
+  }),
 }));
 vi.mock("@/features/shell/use-section-notifications", () => ({
   useSectionNotifications: () => ({ newCount: 2, highlightSince: "2026-09-01", acknowledge: vi.fn() }),
 }));
 vi.mock("@tanstack/react-query", () => ({
-  useQuery: () => ({ data: { total: 3 } }),
   useQueryClient: () => ({ invalidateQueries: vi.fn() }),
 }));
 

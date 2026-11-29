@@ -178,9 +178,12 @@ export async function listCollectionsPaged(
   const sort = resolveSort(opts.sort, opts.dir, COLLECTION_SORTS, "collectionDate");
   const { limit, offset, page, pageSize } = resolvePage(opts.page, opts.pageSize);
 
-  // Count and page are independent — one parallel batch, not two sequential
-  // ~50ms round-trips.
-  const [countResult, rowsResult] = await Promise.all([
+  // Count, page, and the global pending-tab count are independent — one parallel
+  // batch, not sequential round-trips. Folding the pending count in here lets the
+  // list page load with a SINGLE request (the client used to fire a second
+  // /collections/paged?status=pending just to read this badge). The pending count
+  // is enterprise-wide (RLS-scoped) and deliberately ignores the UI filters.
+  const [countResult, rowsResult, pendingResult] = await Promise.all([
     sql.query(
       `/* list_collections_paged_count */ select count(*)::int as total ${COLLECTION_FROM} ${whereSql}`,
       params,
@@ -192,13 +195,19 @@ export async function listCollectionsPaged(
      limit $${params.length + 1} offset $${params.length + 2}`,
       [...params, limit, offset],
     ),
+    sql.query(
+      `/* list_collections_pending_count */ select count(*)::int as total from collections where accountant_approval_status = 'pending'`,
+      [],
+    ),
   ]);
   const [countRow] = countResult as Row[];
   const rows = rowsResult as Row[];
+  const [pendingRow] = pendingResult as Row[];
 
   return {
     rows: rows.map(mapCollectionRow),
     total: Number(countRow?.total ?? 0),
+    pendingTotal: Number(pendingRow?.total ?? 0),
     page,
     pageSize,
   };

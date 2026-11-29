@@ -1,11 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { usePagedTable } from "@/components/data-table/use-paged-table";
 import { useTableUrlState } from "@/components/data-table/use-table-url-state";
 import { useSectionNotifications } from "@/features/shell/use-section-notifications";
-import { apiGet, type ActionConfig } from "@/lib/api-client";
+import { type ActionConfig } from "@/lib/api-client";
 import type { CustomerOption } from "@/features/customers/customer-search-select";
 import { collectionColumns } from "./collections-columns";
 import { COLLECTION_FILTER_KEYS, COLLECTION_SORT, parseYmd } from "./collections-list-logic";
@@ -51,14 +51,14 @@ export function useCollectionsList(actionConfig: ActionConfig, customers: Custom
     onPaginationChange: url.setPagination,
   });
 
-  const pendingQuery = useQuery({
-    queryKey: ["collections", "pending-count"],
-    queryFn: () => apiGet<{ total: number }>(actionConfig, "/collections/paged?status=pending&pageSize=1"),
-  });
+  // The pending-tab count now rides along in the paged response (same request) —
+  // no second /collections/paged round-trip. It's enterprise-wide, ignoring the
+  // active filters, so it stays correct whatever the list is showing.
+  const pendingCount = (paged.response?.pendingTotal as number | undefined) ?? 0;
 
   return {
     url, queryClient, search, setSearch, statusFilter, collectedBy, customerId, customerName, collectionDate,
-    pendingCount: pendingQuery.data?.total ?? 0,
+    pendingCount,
     newCount, highlightSince, acknowledge, hasFilters: url.hasFilters, ...paged,
   };
 }

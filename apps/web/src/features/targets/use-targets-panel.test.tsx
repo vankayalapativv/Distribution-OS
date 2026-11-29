@@ -10,6 +10,25 @@ vi.mock("@/lib/api-client", async () => {
   return { ...actual, apiGet: (...a: unknown[]) => apiGet(...a) };
 });
 vi.mock("@/features/shell/use-can", () => ({ useCan: () => true }));
+// Stateful useUrlState stand-in: period/start now live in the URL — back it with
+// real state so the panel's navigation (changePeriod/step/jumpTo) still works.
+vi.mock("@/lib/use-url-state", async () => {
+  const { useState } = await import("react");
+  return {
+    useUrlState: () => {
+      const [params, setParams] = useState<Record<string, string>>({});
+      return {
+        get: (k: string) => params[k] ?? "",
+        set: (patch: Record<string, string | null | undefined>) =>
+          setParams((p) => {
+            const n = { ...p };
+            for (const [k, v] of Object.entries(patch)) { if (v) n[k] = v; else delete n[k]; }
+            return n;
+          }),
+      };
+    },
+  };
+});
 
 import { useTargetsPanel } from "./use-targets-panel";
 

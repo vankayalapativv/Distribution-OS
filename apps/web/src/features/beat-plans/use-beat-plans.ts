@@ -3,13 +3,17 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiGet, apiRequest, type ActionConfig } from "@/lib/api-client";
+import { useUrlState } from "@/lib/use-url-state";
 import type { BeatPlanResponse, ExecutivesResponse } from "./beat-plans-api";
 
 /** Executive selection, the beat-plan query, the switch shimmer, and the three
  *  optimistic mutations (reorder / remove / assign) for the Beat Plans panel. */
 export function useBeatPlans(actionConfig: ActionConfig) {
   const queryClient = useQueryClient();
-  const [selectedId, setSelectedId] = useState("");
+  // The selected executive lives in the URL (?se=) so Back/Forward + refresh
+  // restore whose board you were viewing; `replace` keeps selections out of Back.
+  const url = useUrlState();
+  const selectedId = url.get("se") || "";
 
   const execQuery = useQuery({
     queryKey: ["beat-plans", "executives"],
@@ -62,7 +66,7 @@ export function useBeatPlans(actionConfig: ActionConfig) {
     onSuccess: invalidate,
   });
 
-  const selectExecutive = (id: string) => { setSelectedId(id); setSwitching(true); };
+  const selectExecutive = (id: string) => { url.set({ se: id || null }, "replace"); setSwitching(true); };
 
   return {
     executiveId, selectExecutive, executives, customers,

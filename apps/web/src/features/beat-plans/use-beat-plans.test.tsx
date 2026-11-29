@@ -10,6 +10,26 @@ vi.mock("@/lib/api-client", async () => {
   return { ...actual, apiGet: (...a: unknown[]) => apiGet(...a), apiRequest: (...a: unknown[]) => apiRequest(...a) };
 });
 
+// Stateful useUrlState stand-in: the selected executive now lives in the URL —
+// back it with real state so selectExecutive still toggles the board.
+vi.mock("@/lib/use-url-state", async () => {
+  const { useState } = await import("react");
+  return {
+    useUrlState: () => {
+      const [params, setParams] = useState<Record<string, string>>({});
+      return {
+        get: (k: string) => params[k] ?? "",
+        set: (patch: Record<string, string | null | undefined>) =>
+          setParams((p) => {
+            const n = { ...p };
+            for (const [k, v] of Object.entries(patch)) { if (v) n[k] = v; else delete n[k]; }
+            return n;
+          }),
+      };
+    },
+  };
+});
+
 import { useBeatPlans } from "./use-beat-plans";
 
 const config = { apiBaseUrl: "", authToken: "" };

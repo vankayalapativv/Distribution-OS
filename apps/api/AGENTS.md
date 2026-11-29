@@ -64,6 +64,16 @@ Services live in `src/services/<name>.ts`. They receive `sql: SqlClient` and a c
 > numbers in these docs (e.g. `0034`/`0041`/`0081`) predate a re-baseline and no longer match
 > `packages/db/migrations` (now `0001_init` + incremental). Verify against the live schema
 > rather than trusting a migration number in prose.
+>
+> ⚠️ **Unauthenticated routes run on the UNSCOPED owner client.** `getSqlClient(c)` only
+> scopes when a request is authenticated; for public / no-auth paths (the public statement,
+> webhooks, health, login-before-session) it returns the raw owner client where **RLS does
+> NOT apply**. Cross-cutting tables keyed by `(enterprise_id, key)` — e.g. `system_settings`
+> — will then return **every** enterprise's rows, and a naive map keeps an arbitrary one
+> (this caused a cross-tenant company-header leak on the public statement, fixed 2026-11-29).
+> On any owner-client path, **filter such reads by the subject's `enterprise_id` explicitly**
+> (resolve it from the token/record first). See `getSystemSettingsForEnterprise` vs
+> `getSystemSettings`, and `services/customer-statement.ts`.
 
 ```typescript
 interface MyContext {

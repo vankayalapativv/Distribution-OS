@@ -242,7 +242,7 @@ export async function createOrder(
       /* create_order */
       insert into orders (
         id, order_code, order_date, customer_id, sales_executive_id,
-        total_litres, order_status, approval_status, created_by, client_uuid
+        total_litres, order_status, approval_status, fulfillment_status, created_by, client_uuid
       )
       values (
         ${orderId}::uuid,
@@ -253,6 +253,10 @@ export async function createOrder(
         ${totalLitres},
         'approved',
         'approved',
+        -- A brand-new order has no invoices/deliveries/returns yet, so it's always
+        -- 'ordered'. Setting it here (atomically) drops a whole recompute round-trip
+        -- that would only ever compute the same value on create.
+        'ordered',
         ${context.userId},
         ${input.clientUuid ?? null}::uuid
       )
@@ -291,10 +295,8 @@ export async function createOrder(
   }
   const [order] = results[0];
 
-  // New order has no invoices/deliveries/returns yet → 'ordered'. Recompute so
-  // the stored ladder is set from the same ground truth as everywhere else.
-  await recomputeOrderFulfillment(sql, str(order.id));
-
+  // fulfillment_status is set to 'ordered' in the insert above — no recompute
+  // round-trip needed on create (see the insert comment).
   return {
     ...mapOrderRow({ ...order, customerName: null }),
     items: [...enrichedItems],

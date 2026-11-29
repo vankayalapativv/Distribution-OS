@@ -67,7 +67,7 @@ describe("createOrder", () => {
     await expect(createOrder(makeSql(), CTX, { customerId: "", items: [orderItem] } as never)).rejects.toMatchObject({ status: 422 });
   });
 
-  it("creates the order + items and recomputes fulfillment", async () => {
+  it("creates the order + items with fulfillment set in the insert", async () => {
     const sql = makeSql({
       ...PRODUCTS,
       customer_owner_se: [{ seId: "se-1" }],
@@ -77,7 +77,8 @@ describe("createOrder", () => {
     });
     const res = await createOrder(sql, CTX, { customerId: CUST, items: [orderItem] } as never);
     expect(res).toMatchObject({ existing: false });
-    expect(h.recomputeOrderFulfillment).toHaveBeenCalledWith(sql, "ord-1");
+    // A new order is 'ordered' via the insert itself — no recompute round-trip.
+    expect(h.recomputeOrderFulfillment).not.toHaveBeenCalled();
   });
 
   it("replays an existing order up-front by clientUuid", async () => {

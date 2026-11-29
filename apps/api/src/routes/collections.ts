@@ -162,7 +162,15 @@ export const collectionsRoutes = new Hono<ApiEnv>()
       "SALES_EXECUTIVE",
     ]);
     const sql = getSqlClient(c);
-    const body = await readJsonObject(c);
+    // Mobile records a collection in ONE request: a multipart body carrying the
+    // collection fields + the receipt photo, so the field app doesn't pay a
+    // second round-trip for the proof upload. Web posts JSON (+ a separate proof
+    // upload), and an offline-queue replay posts JSON too — both unchanged.
+    const isMultipart = (c.req.header("content-type") ?? "").includes("multipart/form-data");
+    const form = isMultipart ? await c.req.formData().catch(() => null) : null;
+    const body: Record<string, unknown> = form
+      ? Object.fromEntries([...form.entries()].filter(([, v]) => typeof v === "string"))
+      : await readJsonObject(c);
 
     const { customerId, collectionDate, paymentMode, collectionType, collectionAmount } =
       parseCreateCollectionBody(body, auth.role);
@@ -235,7 +243,36 @@ export const collectionsRoutes = new Hono<ApiEnv>()
       }
     }
 
-    return c.json(success(c, collection), collection.existing ? 200 : 201);
+    // Receipt photo bundled into the create (mobile one-shot path) → store it in
+    // the same request. uploadCollectionProof is idempotent, so a replay is safe.
+    const file = form?.get("photo");
+    let proof: unknown = null;
+    if (file instanceof File && file.size > 0) {
+      const bucket = requireBucket(c.env.PHOTOS);
+      const geo = await photoGeoFromForm(c.env.GOOGLE_GEOCODING_API_KEY, form);
+      const stored = await uploadCollectionProof(
+        sql,
+        bucket,
+        { userId: auth.userId!, role: auth.role },
+        collection.id,
+        file,
+        geo,
+      );
+      proof = stored;
+      if (!stored.existing) {
+        await logAudit(sql, actorOf(auth), {
+          action: "collection.proof",
+          entityType: "collection",
+          entityId: collection.id,
+          summary: "Uploaded a collection receipt",
+        });
+      }
+    }
+
+    return c.json(
+      success(c, proof ? { ...collection, proof } : collection),
+      collection.existing ? 200 : 201,
+    );
   })
 
   .post("/:id/proof", async (c) => {

@@ -67,6 +67,31 @@ describe("collections — paged/collectors/create/proof/patch", () => {
     fd.append("photo", new File([new Uint8Array([1, 2])], "r.jpg", { type: "image/jpeg" }));
     expect((await multipart("/col1/proof", "manager", fd, envBucket)).status).toBe(201);
   });
+  it("POST / — multipart create bundles the receipt into one request (#9)", async () => {
+    const fd = new FormData();
+    fd.append("customerId", "c1");
+    fd.append("collectionDate", "2026-06-10");
+    fd.append("paymentMode", "cash");
+    fd.append("collectionAmount", "5000");
+    fd.append("clientUuid", "uuid-1");
+    fd.append("photo", new File([new Uint8Array([1, 2])], "r.jpg", { type: "image/jpeg" }));
+    const res = await multipart("", "se", fd, envBucket);
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as { data: { collectionCode: string; proof?: { id: string } } };
+    expect(body.data.collectionCode).toBe("COLL-1");
+    expect(body.data.proof).toMatchObject({ id: "pr1" });
+    const { createCollection } = await import("../services/collections");
+    const { uploadCollectionProof } = await import("../services/collection-proofs");
+    expect(createCollection).toHaveBeenCalled();
+    expect(uploadCollectionProof).toHaveBeenCalled();
+  });
+  it("POST / — JSON create still works without a proof (web/SE path unchanged)", async () => {
+    const res = await (await app()).request("/api/v1/collections", { method: "POST", headers: jh("se"), body: JSON.stringify({ customerId: "c1", collectionDate: "2026-06-10", paymentMode: "cash", collectionAmount: 5000 }) }, ENV);
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as { data: { collectionCode: string; proof?: unknown } };
+    expect(body.data.collectionCode).toBe("COLL-1");
+    expect(body.data.proof).toBeUndefined(); // no proof on the JSON path
+  });
   it("PATCH /:id edits a credit note (SUPER_ADMIN)", async () => {
     const res = await (await app()).request("/api/v1/collections/col1", { method: "PATCH", headers: jh(), body: JSON.stringify({ collectionDate: "2026-06-10", paymentMode: "credit_note", collectionAmount: 5000 }) }, ENV);
     expect(res.status).toBe(200);

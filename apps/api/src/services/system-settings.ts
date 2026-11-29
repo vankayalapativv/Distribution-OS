@@ -59,12 +59,8 @@ const COMPANY_KEYS = {
   caEmail: "company_ca_email",
 } as const;
 
-/** All key→value system settings as a map, with typed accessors layered on top. */
-export async function getSystemSettings(sql: SqlClient): Promise<SystemSettings> {
-  const rows = await sql`
-    /* system_settings_list */
-    select key, value from system_settings
-  `;
+/** Build the typed settings object from raw key/value rows. */
+function mapSettings(rows: Iterable<{ key: unknown; value: unknown }>): SystemSettings {
   const map: Record<string, string> = {};
   for (const row of rows) map[String(row.key)] = String(row.value);
   return {
@@ -87,6 +83,34 @@ export async function getSystemSettings(sql: SqlClient): Promise<SystemSettings>
       caEmail: map[COMPANY_KEYS.caEmail] ?? "",
     },
   };
+}
+
+/** All key→value system settings as a map, with typed accessors layered on top.
+ *  Relies on the caller's enterprise-scoped client (RLS) to isolate the rows. */
+export async function getSystemSettings(sql: SqlClient): Promise<SystemSettings> {
+  const rows = await sql`
+    /* system_settings_list */
+    select key, value from system_settings
+  `;
+  return mapSettings(rows as Array<{ key: unknown; value: unknown }>);
+}
+
+/**
+ * Company/system settings for ONE explicit enterprise. Needed by unauthenticated
+ * paths (the public statement) that run on the UNSCOPED owner client — there RLS
+ * does not apply, so without this filter `getSystemSettings` would read every
+ * enterprise's rows and keep an arbitrary one. Always filter by the subject's
+ * enterprise id, never trust ambient scope here.
+ */
+export async function getSystemSettingsForEnterprise(
+  sql: SqlClient,
+  enterpriseId: string,
+): Promise<SystemSettings> {
+  const rows = await sql`
+    /* system_settings_for_enterprise */
+    select key, value from system_settings where enterprise_id = ${enterpriseId}::uuid
+  `;
+  return mapSettings(rows as Array<{ key: unknown; value: unknown }>);
 }
 
 /**

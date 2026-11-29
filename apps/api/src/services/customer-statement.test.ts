@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const { getCustomerLedger } = vi.hoisted(() => ({ getCustomerLedger: vi.fn() }));
-const { getSystemSettings } = vi.hoisted(() => ({ getSystemSettings: vi.fn() }));
+const { getSystemSettingsForEnterprise } = vi.hoisted(() => ({ getSystemSettingsForEnterprise: vi.fn() }));
 vi.mock("./customers-ledger", () => ({ getCustomerLedger }));
-vi.mock("./system-settings", () => ({ getSystemSettings }));
+vi.mock("./system-settings", () => ({ getSystemSettingsForEnterprise }));
 
 import { ensureStatementToken, getPublicStatementByToken } from "./customer-statement";
 import { makeSql } from "../test/sql-mock";
@@ -33,11 +33,13 @@ describe("getPublicStatementByToken", () => {
     expect(getCustomerLedger).not.toHaveBeenCalled();
   });
 
-  it("builds the full statement (ageing, pending, ledger, company)", async () => {
+  it("builds the full statement (ageing, pending, ledger, company) scoped to the customer's enterprise", async () => {
     getCustomerLedger.mockResolvedValue(LEDGER);
-    getSystemSettings.mockResolvedValue({ company: COMPANY });
+    getSystemSettingsForEnterprise.mockResolvedValue({ company: COMPANY });
     const sql = makeSql({
-      statement_customer_by_token: [{ id: "cust-1", legalName: "Ravi Motors", tradeName: "Ravi", city: "Hyderabad" }],
+      statement_customer_by_token: [
+        { id: "cust-1", legalName: "Ravi Motors", tradeName: "Ravi", city: "Hyderabad", enterpriseId: "ent-9" },
+      ],
       statement_from_date: [{ from: "2026-01-01" }],
       // Mixed string / null values exercise num()'s string + fallback branches.
       statement_ageing: [{ b0_30: "100", b30_45: 50, b45_60: null, b60_plus: 25, total: "175" }],
@@ -52,14 +54,17 @@ describe("getPublicStatementByToken", () => {
     expect(stmt!.company).toEqual(COMPANY);
     expect(stmt!.ledger).toEqual(LEDGER);
     expect(getCustomerLedger).toHaveBeenCalledWith(sql, "cust-1", "2026-01-01", null);
+    // The company header is scoped to the token-resolved customer's enterprise,
+    // never an ambient/arbitrary one (cross-tenant leak guard).
+    expect(getSystemSettingsForEnterprise).toHaveBeenCalledWith(sql, "ent-9");
   });
 
   it("falls back to the legal name and null city when trade name / city are blank", async () => {
     getCustomerLedger.mockResolvedValue(LEDGER);
-    getSystemSettings.mockResolvedValue({ company: COMPANY });
+    getSystemSettingsForEnterprise.mockResolvedValue({ company: COMPANY });
     const sql = makeSql({
       // legalName null (→ str() "" fallback) with a blank trade name.
-      statement_customer_by_token: [{ id: "cust-1", legalName: null, tradeName: "", city: null }],
+      statement_customer_by_token: [{ id: "cust-1", legalName: null, tradeName: "", city: null, enterpriseId: "ent-9" }],
       statement_from_date: [{ from: "2026-01-01" }],
       statement_ageing: [{ b0_30: 0, b30_45: 0, b45_60: 0, b60_plus: 0, total: 0 }],
       statement_pending_verification: [{ pending: 0 }],

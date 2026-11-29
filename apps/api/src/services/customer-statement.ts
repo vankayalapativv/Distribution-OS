@@ -15,7 +15,7 @@
  */
 import type { SqlClient } from "../lib/db";
 import { getCustomerLedger, type LedgerData } from "./customers-ledger";
-import { getSystemSettings, type CompanyProfile } from "./system-settings";
+import { getSystemSettingsForEnterprise, type CompanyProfile } from "./system-settings";
 
 /** A customer-visible statement sits on the token alone — no internal code. */
 export interface PublicStatement {
@@ -84,7 +84,8 @@ export async function getPublicStatementByToken(
 ): Promise<PublicStatement | null> {
   const customerRows = (await sql`
     /* statement_customer_by_token */
-    select id, legal_name as "legalName", trade_name as "tradeName", address_city as "city"
+    select id, legal_name as "legalName", trade_name as "tradeName", address_city as "city",
+      enterprise_id as "enterpriseId"
     from customers
     where statement_token = ${token}::uuid
     limit 1
@@ -92,6 +93,7 @@ export async function getPublicStatementByToken(
   const customer = customerRows[0];
   if (!customer) return null;
   const customerId = str(customer.id);
+  const enterpriseId = str(customer.enterpriseId);
 
   // Rolling last 6 months (IST); opening balance before that is brought forward
   // by the ledger builder itself.
@@ -145,9 +147,14 @@ export async function getPublicStatementByToken(
       and collection_date <= (now() at time zone 'Asia/Kolkata')::date
   `) as Row[];
 
+  // Company header MUST be the customer's own enterprise. The public route runs
+  // on the unscoped owner client (no RLS), so scope the settings explicitly by
+  // the customer's enterprise — otherwise it would read a random enterprise's
+  // company (cross-tenant leak). The ledger/ageing queries filter by customerId,
+  // so they are already isolated to this customer.
   const [ledger, settings] = await Promise.all([
     getCustomerLedger(sql, customerId, from, null),
-    getSystemSettings(sql),
+    getSystemSettingsForEnterprise(sql, enterpriseId),
   ]);
 
   return {

@@ -1,9 +1,11 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useMemo } from "react";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bug } from "lucide-react";
 import { DashboardShell } from "@/features/shell/dashboard-shell";
 import { PageHeader } from "@/components/page-header";
+import { withQueryClient } from "@/components/data-table/query-provider";
 import { useUrlState } from "@/lib/use-url-state";
 import { apiRequest, errorMessage } from "@/lib/api-client";
 import type {
@@ -29,7 +31,7 @@ const STATUS_TABS: { key: string; label: string }[] = [
 
 const SOURCES = ["all", "api", "web", "mobile"] as const;
 
-export function ErrorsView({
+function ErrorsViewInner({
   summary: initialSummary,
   groups: initialGroups,
   assignees,
@@ -40,47 +42,45 @@ export function ErrorsView({
   readonly assignees: ErrorAssignee[];
   readonly actionConfig: ErrorsActionConfig;
 }) {
-  const [summary, setSummary] = useState(initialSummary);
-  const [groups, setGroups] = useState(initialGroups);
-  const [status, setStatus] = useState("open");
-  const [source, setSource] = useState<(typeof SOURCES)[number]>("all");
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  // The open error lives in the URL (push) so the browser Back button closes the
-  // drawer and the error is shareable / survives refresh. (Status/source filters
-  // stay local for now — URL-backing them cleanly needs this view moved onto the
-  // TanStack-Query list stack first, since it fetches imperatively.)
+  // All view state — status/source filters and the open error — lives in the
+  // URL, so Back/Forward, refresh and sharing restore the exact screen. Filters
+  // use replace (no history entry); the error drawer uses push so the browser
+  // Back button closes it. The list/summary are TanStack-Query, keyed on the
+  // filters, so changing the URL re-fetches with no manual effect.
   const url = useUrlState();
+  const status = url.get("status") || "open";
+  const source = (url.get("source") || "all") as (typeof SOURCES)[number];
   const selectedId = url.get("error") || null;
+  const qc = useQueryClient();
 
-  const refresh = useCallback(
-    async (nextStatus = status, nextSource = source) => {
-      setLoading(true);
-      setError(null);
-      try {
-        const params = new URLSearchParams({ status: nextStatus, source: nextSource });
-        const [list, sum] = await Promise.all([
-          apiRequest<{ groups: ErrorGroupRow[] }>(actionConfig, "GET", `/errors?${params}`),
-          apiRequest<ErrorSummary>(actionConfig, "GET", "/errors/summary"),
-        ]);
-        setGroups(list.groups);
-        setSummary(sum);
-      } catch (e) {
-        setError(errorMessage(e, "Couldn't load errors."));
-      } finally {
-        setLoading(false);
-      }
-    },
-    [actionConfig, status, source],
-  );
+  const groupsQuery = useQuery({
+    queryKey: ["errors", status, source],
+    queryFn: () =>
+      apiRequest<{ groups: ErrorGroupRow[] }>(
+        actionConfig,
+        "GET",
+        `/errors?${new URLSearchParams({ status, source })}`,
+      ),
+    // Reuse the server-rendered rows only for the default filter they were for.
+    initialData: status === "open" && source === "all" ? { groups: initialGroups } : undefined,
+    placeholderData: keepPreviousData,
+  });
+  const summaryQuery = useQuery({
+    queryKey: ["errors-summary"],
+    queryFn: () => apiRequest<ErrorSummary>(actionConfig, "GET", "/errors/summary"),
+    initialData: initialSummary,
+  });
 
-  const onStatus = (key: string) => {
-    setStatus(key);
-    void refresh(key, source);
-  };
-  const onSource = (s: (typeof SOURCES)[number]) => {
-    setSource(s);
-    void refresh(status, s);
+  const groups = groupsQuery.data?.groups ?? [];
+  const summary = summaryQuery.data ?? initialSummary;
+  const loading = groupsQuery.isFetching;
+  const error = groupsQuery.isError ? errorMessage(groupsQuery.error, "Couldn't load errors.") : null;
+
+  const onStatus = (key: string) => url.set({ status: key === "open" ? null : key }, "replace");
+  const onSource = (s: (typeof SOURCES)[number]) => url.set({ source: s === "all" ? null : s }, "replace");
+  const onChanged = () => {
+    void qc.invalidateQueries({ queryKey: ["errors"] });
+    void qc.invalidateQueries({ queryKey: ["errors-summary"] });
   };
 
   const cards = useMemo(
@@ -208,9 +208,11 @@ export function ErrorsView({
           actionConfig={actionConfig}
           assignees={assignees}
           onClose={() => url.set({ error: null }, "replace")}
-          onChanged={() => void refresh()}
+          onChanged={onChanged}
         />
       ) : null}
     </>
   );
 }
+
+export const ErrorsView = withQueryClient(ErrorsViewInner);

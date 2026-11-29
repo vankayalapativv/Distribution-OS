@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ArrowLeft, Boxes, Droplet, MoreVertical, PackageOpen, Pencil, Plus } from "lucide-react";
 import { withQueryClient } from "@/components/data-table/query-provider";
+import { useUrlState } from "@/lib/use-url-state";
 import { PageHeader } from "@/components/page-header";
 import { DashboardShell } from "@/features/shell/dashboard-shell";
 import { useCan } from "@/features/shell/use-can";
@@ -589,8 +590,13 @@ function StockJournalInner({ role, actionConfig }: { readonly role: Role; readon
   const qc = useQueryClient();
   const router = useRouter();
   const goEntry = (t: string) => router.push(`/stock/entry?type=${t}`);
-  const [view, setView] = useState<View>("home");
-  const [locationId, setLocationId] = useState("");
+  // The screen (view) + selected godown live in the URL so Back/Forward, refresh
+  // and sharing restore them; `replace` keeps them out of the Back history. (The
+  // balances-table search/low/page below stay local — URL-backing them needs the
+  // standard useTableUrlState + a debounced search, a larger refactor.)
+  const url = useUrlState();
+  const view = (url.get("view") || "home") as View;
+  const locationId = url.get("loc");
   const [search, setSearch] = useState("");
   const [lowOnly, setLowOnly] = useState(false);
   const [page, setPage] = useState(1);
@@ -608,7 +614,7 @@ function StockJournalInner({ role, actionConfig }: { readonly role: Role; readon
   useEffect(() => () => { if (switchTimer.current) clearTimeout(switchTimer.current); }, []);
   const changeGodown = (v: string) => {
     if (v === locationId) return;
-    setLocationId(v);
+    url.set({ loc: v || null }, "replace");
     setPage(1);
     setSwitching(true);
     if (switchTimer.current) clearTimeout(switchTimer.current);
@@ -637,7 +643,7 @@ function StockJournalInner({ role, actionConfig }: { readonly role: Role; readon
   const scope = selectedGodown ? `in ${selectedGodown}` : `across ${locations.length} godown${plural(locations.length)}`;
   const balTotal = balQ.data?.total ?? 0;
   const pageCount = Math.max(1, Math.ceil(balTotal / PAGE));
-  const goView = (v: View) => { setView(v); setPage(1); };
+  const goView = (v: View) => { url.set({ view: v === "home" ? null : v }, "replace"); setPage(1); };
   const onActivityDetail = (ref: ActivityRef) => {
     if (ref.kind === "sale" || ref.kind === "reversal" || ref.kind === "return") setInvoiceDetail({ invoiceId: ref.id, kind: ref.kind });
     else setDetailDoc({ kind: ref.kind, id: ref.id });

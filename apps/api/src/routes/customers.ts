@@ -55,7 +55,7 @@ export const customersRoutes = new Hono<ApiEnv>()
       "SALES_EXECUTIVE",
       "LOGISTICS",
     ]);
-    const { status, customerGrade, search, since } = c.req.query();
+    const { status, customerGrade, search, since, view } = c.req.query();
 
     const customers = await listCustomers(
       getSqlClient(c),
@@ -65,6 +65,8 @@ export const customersRoutes = new Hono<ApiEnv>()
         customerGrade: customerGrade ?? null,
         search: search ?? null,
         since: since ?? null,
+        // Mobile contacts directory asks for the slim projection (?view=directory).
+        directory: view === "directory",
       },
     );
 

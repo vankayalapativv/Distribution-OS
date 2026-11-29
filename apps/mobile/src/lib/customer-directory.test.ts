@@ -14,7 +14,7 @@ describe("fetchSeCustomers", () => {
       { id: "3", customerCode: "C03", legalName: "", customerName: null, phone: null, addressStreet: null, addressCity: "Guntur", latitude: null, longitude: null },
     ]);
     const out = await fetchSeCustomers("tok");
-    expect(apiFetch).toHaveBeenCalledWith("/customers", { token: "tok" });
+    expect(apiFetch).toHaveBeenCalledWith("/customers?view=directory", { token: "tok" });
     expect(out[0]).toEqual({ id: "1", code: "C01", name: "Balaji Auto", phone: "900", address: "MG Rd, Khammam", city: "Khammam" });
     expect(out[1]).toMatchObject({ name: "City Garage", address: null, city: null }); // legalName empty → customerName
     expect(out[2]).toMatchObject({ name: "Customer", address: "Guntur" }); // both names empty → "Customer"

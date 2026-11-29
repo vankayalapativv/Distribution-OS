@@ -100,6 +100,9 @@ export interface ListCustomersFilters {
   customerGrade?: string | null;
   search?: string | null;
   since?: string | null;
+  /** Mobile contacts directory: return only the 9 fields the list row uses,
+   *  dropping ~21 detail-only columns (incl. PAN/Aadhaar/GST PII) from the wire. */
+  directory?: boolean;
 }
 
 export type Row = Record<string, unknown>;

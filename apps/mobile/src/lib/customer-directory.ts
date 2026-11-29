@@ -31,7 +31,9 @@ interface ApiCustomer {
 }
 
 export async function fetchSeCustomers(token: string | null): Promise<DirectoryCustomer[]> {
-  const rows = await apiFetch<ApiCustomer[]>("/customers", { token });
+  // ?view=directory → the API sends only the 9 fields this list uses (not the
+  // ~30-column detail row with PAN/Aadhaar/GST), shrinking the payload.
+  const rows = await apiFetch<ApiCustomer[]>("/customers?view=directory", { token });
   return rows.map((c) => ({
     id: c.id,
     code: c.customerCode,

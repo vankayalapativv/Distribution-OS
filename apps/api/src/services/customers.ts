@@ -12,6 +12,7 @@ import {
   VALID_CUSTOMER_TYPES,
   stringValue,
   nullableStringValue,
+  nullableNumberValue,
   numberValue,
   dateStringValue,
   mapCustomerRow,
@@ -36,6 +37,46 @@ export async function listCustomers(
   context: CustomerContext,
   filters: ListCustomersFilters = {},
 ) {
+  // Mobile contacts directory: a slim projection (9 fields) + slim mapper, so the
+  // wire carries only what the A–Z list row renders — not ~21 detail-only columns
+  // (incl. PAN/Aadhaar/GST). Same WHERE/ORDER as the full list.
+  if (filters.directory) {
+    const rows = await sql`
+      /* list_customers_directory */
+      select
+        c.id,
+        c.customer_code as "customerCode",
+        c.legal_name as "legalName",
+        c.customer_name as "customerName",
+        c.phone,
+        c.address_street as "addressStreet",
+        c.address_city as "addressCity",
+        c.latitude,
+        c.longitude
+      from customers c
+      where (${filters.status ?? null}::text is null or c.status = ${filters.status ?? null})
+        and (${creatorScope(context)}::uuid is null or c.created_by = ${creatorScope(context)}::uuid)
+        and (${filters.since ?? null}::text is null or c.updated_at > ${filters.since ?? null}::timestamptz)
+        and (${filters.search ?? null}::text is null
+             or c.legal_name ilike ${"%" + (filters.search ?? "") + "%"}
+             or c.trade_name ilike ${"%" + (filters.search ?? "") + "%"}
+             or c.phone ilike ${"%" + (filters.search ?? "") + "%"}
+             or c.address_city ilike ${"%" + (filters.search ?? "") + "%"})
+      order by c.created_at desc, c.legal_name
+      limit 5000
+    `;
+    return rows.map((r) => ({
+      id: stringValue(r.id),
+      customerCode: stringValue(r.customerCode),
+      legalName: stringValue(r.legalName),
+      customerName: nullableStringValue(r.customerName),
+      phone: nullableStringValue(r.phone),
+      addressStreet: nullableStringValue(r.addressStreet),
+      addressCity: nullableStringValue(r.addressCity),
+      latitude: nullableNumberValue(r.latitude),
+      longitude: nullableNumberValue(r.longitude),
+    }));
+  }
   const rows = await sql`
     /* list_customers */
     select

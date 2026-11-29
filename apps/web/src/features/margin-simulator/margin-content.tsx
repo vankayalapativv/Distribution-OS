@@ -1,7 +1,8 @@
 "use client";
 
-import { Suspense, use, useState } from "react";
+import { Suspense, use, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { useUrlState } from "@/lib/use-url-state";
 import { Download, Plus, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -50,16 +51,23 @@ export function MarginSimulatorContent({
   const [deleteTarget, setDeleteTarget] = useState<MarginSim | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [q, setQ] = useState("");
-  const [page, setPage] = useState(1);
+  // Search + page live in the URL so Back/Forward, refresh and sharing restore
+  // the view. The search box is debounced into ?q= (resetting to page 1) so
+  // typing stays responsive without a URL write per keystroke.
+  const url = useUrlState();
+  const appliedQ = url.get("q");
+  const page = Number(url.get("page")) || 1;
+  const setPage = (p: number) => url.set({ page: p > 1 ? String(p) : null }, "replace");
+  const [q, setQ] = useState(appliedQ);
+  const urlSet = url.set; // stable setter — depend on it, not the recreated `url`
+  useEffect(() => {
+    const t = setTimeout(() => {
+      if (q.trim() !== appliedQ) urlSet({ q: q.trim() || null, page: null }, "replace");
+    }, 350);
+    return () => clearTimeout(t);
+  }, [q, appliedQ, urlSet]);
 
   const [downloading, setDownloading] = useState(false);
-
-  // A new search restarts paging from the first page of the filtered results.
-  const onSearch = (value: string) => {
-    setQ(value);
-    setPage(1);
-  };
 
   // Export exactly what the search matches (all pages), resolving the rows on
   // click so the toolbar never suspends waiting for them.
@@ -67,7 +75,7 @@ export function MarginSimulatorContent({
     setDownloading(true);
     try {
       const all = await simsPromise;
-      await downloadMarginXlsx(filterSims(all, q));
+      await downloadMarginXlsx(filterSims(all, appliedQ));
     } finally {
       setDownloading(false);
     }
@@ -95,7 +103,7 @@ export function MarginSimulatorContent({
           <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={q}
-            onChange={(e) => onSearch(e.target.value)}
+            onChange={(e) => setQ(e.target.value)}
             placeholder="Search by product or pack size…"
             className="bg-white pl-8"
           />
@@ -130,7 +138,7 @@ export function MarginSimulatorContent({
             <Suspense fallback={<MarginRowsSkeleton />}>
               <MarginRows
                 simsPromise={simsPromise}
-                q={q}
+                q={appliedQ}
                 page={page}
                 actionConfig={actionConfig}
                 onDelete={setDeleteTarget}
@@ -141,7 +149,7 @@ export function MarginSimulatorContent({
       </div>
 
       <Suspense fallback={null}>
-        <MarginPager simsPromise={simsPromise} q={q} page={page} onPageChange={setPage} />
+        <MarginPager simsPromise={simsPromise} q={appliedQ} page={page} onPageChange={setPage} />
       </Suspense>
 
       <MarginEntryDialog

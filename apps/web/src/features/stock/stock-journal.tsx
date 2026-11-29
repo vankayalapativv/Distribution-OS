@@ -592,14 +592,25 @@ function StockJournalInner({ role, actionConfig }: { readonly role: Role; readon
   const goEntry = (t: string) => router.push(`/stock/entry?type=${t}`);
   // The screen (view) + selected godown live in the URL so Back/Forward, refresh
   // and sharing restore them; `replace` keeps them out of the Back history. (The
-  // balances-table search/low/page below stay local — URL-backing them needs the
-  // standard useTableUrlState + a debounced search, a larger refactor.)
+  // the balances-table search/low/page too. `replace` + a debounced search keep
+  // typing from spamming history / RSC round-trips.)
   const url = useUrlState();
   const view = (url.get("view") || "home") as View;
   const locationId = url.get("loc");
-  const [search, setSearch] = useState("");
-  const [lowOnly, setLowOnly] = useState(false);
-  const [page, setPage] = useState(1);
+  const appliedQ = url.get("q");
+  const lowOnly = url.get("low") === "1";
+  const page = Number(url.get("page")) || 1;
+  const setPage = (p: number) => url.set({ page: p > 1 ? String(p) : null }, "replace");
+  // Local input mirror; debounced into ?q= (resetting to page 1) so live filtering
+  // stays responsive without a URL write per keystroke.
+  const [search, setSearch] = useState(appliedQ);
+  const urlSet = url.set; // stable setter — depend on it, not the recreated `url`
+  useEffect(() => {
+    const t = setTimeout(() => {
+      if (search.trim() !== appliedQ) urlSet({ q: search.trim() || null, page: null }, "replace");
+    }, 350);
+    return () => clearTimeout(t);
+  }, [search, appliedQ, urlSet]);
   const [addOpen, setAddOpen] = useState(false);
   const [reorderRow, setReorderRow] = useState<BalanceRow | null>(null);
   const [detailDoc, setDetailDoc] = useState<DocRef | null>(null);
@@ -614,8 +625,7 @@ function StockJournalInner({ role, actionConfig }: { readonly role: Role; readon
   useEffect(() => () => { if (switchTimer.current) clearTimeout(switchTimer.current); }, []);
   const changeGodown = (v: string) => {
     if (v === locationId) return;
-    url.set({ loc: v || null }, "replace");
-    setPage(1);
+    url.set({ loc: v || null, page: null }, "replace");
     setSwitching(true);
     if (switchTimer.current) clearTimeout(switchTimer.current);
     switchTimer.current = setTimeout(() => setSwitching(false), 550);
@@ -631,7 +641,7 @@ function StockJournalInner({ role, actionConfig }: { readonly role: Role; readon
   const sumQ = useQuery({ queryKey: ["stock-summary", locationId], queryFn: () => fetchBalancesSummary(actionConfig, loc), enabled: view === "home" || view === "balances" });
   const nearQ = useQuery({ queryKey: ["stock-near-expiry", locationId], queryFn: () => fetchNearExpiry(actionConfig, { locationId: loc }), enabled: view === "home" || view === "near-expiry" });
   const homeBalQ = useQuery({ queryKey: ["stock-balances", "home", locationId], queryFn: () => fetchBalances(actionConfig, { locationId: loc, page: 1, pageSize: 6 }), enabled: view === "home" });
-  const balQ = useQuery({ queryKey: ["stock-balances", locationId, search, lowOnly, page], queryFn: () => fetchBalances(actionConfig, { locationId: loc, search: search || undefined, lowOnly, page, pageSize: PAGE }), enabled: view === "balances" });
+  const balQ = useQuery({ queryKey: ["stock-balances", locationId, appliedQ, lowOnly, page], queryFn: () => fetchBalances(actionConfig, { locationId: loc, search: appliedQ || undefined, lowOnly, page, pageSize: PAGE }), enabled: view === "balances" });
   const activity = useActivity(actionConfig, locationId, view === "home" ? 8 : 40, view === "home" || view === "activity");
 
   const refreshAll = () => {
@@ -643,7 +653,7 @@ function StockJournalInner({ role, actionConfig }: { readonly role: Role; readon
   const scope = selectedGodown ? `in ${selectedGodown}` : `across ${locations.length} godown${plural(locations.length)}`;
   const balTotal = balQ.data?.total ?? 0;
   const pageCount = Math.max(1, Math.ceil(balTotal / PAGE));
-  const goView = (v: View) => { url.set({ view: v === "home" ? null : v }, "replace"); setPage(1); };
+  const goView = (v: View) => url.set({ view: v === "home" ? null : v, page: null }, "replace");
   const onActivityDetail = (ref: ActivityRef) => {
     if (ref.kind === "sale" || ref.kind === "reversal" || ref.kind === "return") setInvoiceDetail({ invoiceId: ref.id, kind: ref.kind });
     else setDetailDoc({ kind: ref.kind, id: ref.id });
@@ -674,8 +684,8 @@ function StockJournalInner({ role, actionConfig }: { readonly role: Role; readon
               </button>
               {view === "balances" && (
                 <>
-                  <Input value={search} placeholder="Search a product…" onChange={(e) => { setSearch(e.target.value); setPage(1); }} className="h-9 max-w-xs" />
-                  <Button variant={lowOnly ? "default" : "outline"} onClick={() => { setLowOnly((v) => !v); setPage(1); }}>Low stock only</Button>
+                  <Input value={search} placeholder="Search a product…" onChange={(e) => setSearch(e.target.value)} className="h-9 max-w-xs" />
+                  <Button variant={lowOnly ? "default" : "outline"} onClick={() => url.set({ low: lowOnly ? null : "1", page: null }, "replace")}>Low stock only</Button>
                 </>
               )}
               <span className="ml-auto text-xs text-muted-foreground">
@@ -707,8 +717,8 @@ function StockJournalInner({ role, actionConfig }: { readonly role: Role; readon
               <div className="flex items-center justify-between border-t border-border px-4 py-3 text-sm text-muted-foreground">
                 <span>{balTotal === 0 ? "No rows" : `Page ${page} of ${pageCount} · ${balTotal} row${plural(balTotal)}`}</span>
                 <div className="flex gap-2">
-                  <Button variant="outline" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>Prev</Button>
-                  <Button variant="outline" disabled={page >= pageCount} onClick={() => setPage((p) => p + 1)}>Next</Button>
+                  <Button variant="outline" disabled={page <= 1} onClick={() => setPage(page - 1)}>Prev</Button>
+                  <Button variant="outline" disabled={page >= pageCount} onClick={() => setPage(page + 1)}>Next</Button>
                 </div>
               </div>
             </div>

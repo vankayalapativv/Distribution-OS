@@ -43,7 +43,7 @@ describe("resolveProfileResilient — #4 auth DB-blip resilience", () => {
       .mockResolvedValueOnce(PROFILE)
       .mockRejectedValue(new Error("neon down"));
     expect(await resolveProfileResilient("tokD", q)).toEqual(PROFILE); // caches
-    await vi.advanceTimersByTimeAsync(11_000); // entry is now stale
+    await vi.advanceTimersByTimeAsync(61_000); // entry is now stale (past 60s TTL, within max-stale)
     const pending = resolveProfileResilient("tokD", q);
     await vi.advanceTimersByTimeAsync(100); // let the retry backoff elapse
     expect(await pending).toEqual(PROFILE); // stale cache rides the outage
@@ -57,7 +57,7 @@ describe("resolveProfileResilient — #4 auth DB-blip resilience", () => {
       .mockResolvedValueOnce(PROFILE)
       .mockRejectedValue(new Error("neon down"));
     expect(await resolveProfileResilient("tokF", q)).toEqual(PROFILE); // caches
-    await vi.advanceTimersByTimeAsync(61_000); // older than MAX_STALE_MS (60s)
+    await vi.advanceTimersByTimeAsync(121_000); // older than MAX_STALE_MS (120s)
     const pending = resolveProfileResilient("tokF", q);
     const assertion = expect(pending).rejects.toMatchObject({ status: 503 });
     await vi.advanceTimersByTimeAsync(100); // let the retry backoff elapse

@@ -17,8 +17,12 @@ export interface Profile {
 // (a role change / deactivation takes at most that long to take effect); during
 // an actual outage a stale entry is served for at most MAX_STALE_MS before we
 // give up and 503, so a revoked session can't be honoured indefinitely.
-const PROFILE_TTL_MS = 10_000;
-const MAX_STALE_MS = 60_000;
+// 60s (was 10s): sporadic field traffic has > 10s gaps, so a 10s TTL re-queried
+// the profile almost every request. The query is userId/role/enterprise only (no
+// active-status), so the extra staleness only delays a role change by ~a minute.
+const PROFILE_TTL_MS = 60_000;
+// Kept > PROFILE_TTL_MS so the outage stale-serve window survives the longer TTL.
+const MAX_STALE_MS = 120_000;
 const RETRY_DELAY_MS = 50;
 const CACHE_CAP = 1000;
 

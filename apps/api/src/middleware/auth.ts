@@ -49,11 +49,13 @@ function normalizeProfile(row: Record<string, unknown> | undefined): Profile | n
   };
 }
 
-// The sub→profile mapping (userId + role) changes rarely, but was looked up on
-// EVERY request. Cache it in-isolate with a short TTL to cut one DB round-trip per
-// request (architecture audit G-0404), mirroring the role-permissions cache. Only
-// successful lookups are cached; DB failures propagate to resolveProfileResilient.
-const PROFILE_TTL_MS = 10_000;
+// The sub→profile mapping (userId + role + enterprise) changes rarely — never for
+// a logged-in user mid-session — but was looked up on EVERY request. Cache it
+// in-isolate to cut one DB round-trip per request (architecture audit G-0404).
+// 60s (was 10s): real field traffic is sporadic (gaps > 10s), so a 10s TTL
+// re-queried almost every request; 60s caches it across typical gaps while
+// keeping role-change staleness to a minute. Only successful lookups are cached.
+const PROFILE_TTL_MS = 60_000;
 interface ProfileCacheEntry {
   value: Profile | null;
   fetchedAt: number;

@@ -12,7 +12,25 @@ vi.mock("@/components/page-header", () => ({
 }));
 vi.mock("@/components/status-badge", () => ({ StatusBadge: (p: { status: string }) => <span>st:{p.status}</span> }));
 vi.mock("./customer-statement-link-menu", () => ({
-  CustomerStatementLinkMenu: () => <button type="button">⋮</button>,
+  CustomerStatementLinkMenu: (p: {
+    canEdit?: boolean;
+    onEdit?: () => void;
+    onStatus?: () => void;
+  }) => (
+    <div>
+      <span>⋮ menu canEdit:{String(p.canEdit)}</span>
+      {p.canEdit ? (
+        <>
+          <button type="button" onClick={p.onEdit}>
+            Edit
+          </button>
+          <button type="button" onClick={p.onStatus}>
+            Change Status
+          </button>
+        </>
+      ) : null}
+    </div>
+  ),
 }));
 
 import { CustomerDetailHeader } from "./customer-detail-header";

@@ -5,10 +5,11 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { apiRequest, errorMessage, type ActionConfig } from "@/lib/api-client";
 
 /**
- * ⋮ header menu with "Copy ledger link" — mints (once) the customer's permanent
- * public-statement token and copies `${origin}/statement/<token>` to the
- * clipboard. Shown for all three back-office roles. The link is public and
- * un-revocable by design, so the menu says so plainly.
+ * ⋮ header menu for a customer. Holds the edit actions (Edit, Change Status) for
+ * roles that may edit, plus "Copy ledger link" — which mints (once) the
+ * customer's permanent public-statement token and copies `${origin}/statement/<token>`
+ * to the clipboard. Shown for all three back-office roles. The link is public and
+ * un-revocable by design.
  */
 function copyStatusLabel(busy: boolean, copied: boolean): string {
   if (busy) return "…";
@@ -19,9 +20,15 @@ function copyStatusLabel(busy: boolean, copied: boolean): string {
 export function CustomerStatementLinkMenu({
   customerId,
   actionConfig,
+  canEdit = false,
+  onEdit,
+  onStatus,
 }: {
   readonly customerId: string;
   readonly actionConfig: ActionConfig;
+  readonly canEdit?: boolean;
+  readonly onEdit?: () => void;
+  readonly onStatus?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -64,13 +71,30 @@ export function CustomerStatementLinkMenu({
         ⋮
       </PopoverTrigger>
       <PopoverContent align="end" className="w-80 gap-0 p-0">
-        <div className="border-b border-border px-3.5 py-3">
-          <p className="text-[13px] font-semibold text-foreground">Public account statement</p>
-          <p className="mt-0.5 text-[12px] leading-relaxed text-muted-foreground">
-            Anyone with this link can view this customer&apos;s live ledger and outstanding. The link is
-            permanent and cannot be revoked.
-          </p>
-        </div>
+        {canEdit ? (
+          <div className="border-b border-border p-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                onEdit?.();
+              }}
+              className="flex w-full items-center rounded-md px-2.5 py-2 text-[13px] font-medium text-foreground hover:bg-accent"
+            >
+              Edit
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                onStatus?.();
+              }}
+              className="flex w-full items-center rounded-md px-2.5 py-2 text-[13px] font-medium text-foreground hover:bg-accent"
+            >
+              Change Status
+            </button>
+          </div>
+        ) : null}
 
         <div className="p-2.5">
           <button

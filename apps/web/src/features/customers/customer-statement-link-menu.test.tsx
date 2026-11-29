@@ -59,4 +59,26 @@ describe("CustomerStatementLinkMenu", () => {
     clickCopy();
     await waitFor(() => expect(screen.getByText("boom")).toBeInTheDocument());
   });
+
+  it("shows Edit + Change Status when editable and fires their handlers", () => {
+    const onEdit = vi.fn();
+    const onStatus = vi.fn();
+    render(
+      <CustomerStatementLinkMenu customerId="c1" actionConfig={cfg} canEdit onEdit={onEdit} onStatus={onStatus} />,
+    );
+    openMenu();
+    fireEvent.click(screen.getByText("Edit"));
+    expect(onEdit).toHaveBeenCalledTimes(1);
+    openMenu(); // selecting closed the menu — re-open for the next item
+    fireEvent.click(screen.getByText("Change Status"));
+    expect(onStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it("hides the edit actions when not editable", () => {
+    render(<CustomerStatementLinkMenu customerId="c1" actionConfig={cfg} />);
+    openMenu();
+    expect(screen.queryByText("Edit")).not.toBeInTheDocument();
+    expect(screen.queryByText("Change Status")).not.toBeInTheDocument();
+    expect(screen.getByText("Copy ledger link")).toBeInTheDocument();
+  });
 });

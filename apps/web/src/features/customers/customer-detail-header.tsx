@@ -1,6 +1,5 @@
 "use client";
 
-import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/page-header";
 import { StatusBadge } from "@/components/status-badge";
 import { STATUS_TONES } from "./customer-detail-sections";
@@ -8,8 +7,9 @@ import { CustomerStatementLinkMenu } from "./customer-statement-link-menu";
 import type { ActionConfig } from "@/lib/api-client";
 import type { Customer } from "./customers-api";
 
-/** Breadcrumb + title + status/exec/code subtitle, with the edit actions for
- *  roles that may edit and the ⋮ share menu for all back-office roles. */
+/** Breadcrumb + title + status/exec/code subtitle. All actions — Edit and
+ *  Change Status (for roles that may edit) plus the public ledger link — live in
+ *  the single ⋮ menu for all back-office roles. */
 export function CustomerDetailHeader({
   customer,
   canEdit,
@@ -39,17 +39,13 @@ export function CustomerDetailHeader({
         </span>
       }
       action={
-        <div className="flex items-center gap-2">
-          {canEdit ? (
-            <>
-              <Button variant="outline" onClick={onStatus}>
-                Change Status
-              </Button>
-              <Button onClick={onEdit}>Edit</Button>
-            </>
-          ) : null}
-          <CustomerStatementLinkMenu customerId={customer.id} actionConfig={actionConfig} />
-        </div>
+        <CustomerStatementLinkMenu
+          customerId={customer.id}
+          actionConfig={actionConfig}
+          canEdit={canEdit}
+          onEdit={onEdit}
+          onStatus={onStatus}
+        />
       }
     />
   );

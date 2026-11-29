@@ -12,6 +12,7 @@ const base: PublicStatement = {
     city: "Hyderabad",
     state: "Telangana",
     pincode: "500001",
+    phone: "7989280193",
   },
   customer: { name: "Sri Venkateswara Auto Spares", city: "Secunderabad" },
   asOf: "2026-10-05T06:00:00.000Z",
@@ -23,37 +24,73 @@ const base: PublicStatement = {
     to: "2026-10-05",
     openingBalance: 0,
     rows: [
-      { date: "2026-09-21", type: "Sale", vchNo: "INV-CUST001", narration: "Sales", debit: 8500, credit: null, balance: 8500, paidOff: false, partiallyPaid: false },
-      { date: "2026-10-03", type: "Rcpt", vchNo: null, narration: "Cash", debit: null, credit: 5000, balance: 3500 },
+      { date: "2026-09-21", type: "Sale", vchNo: "INV-CUST001", narration: "Sales", debit: 8500, credit: null, balance: 8500, paidOff: false, partiallyPaid: false, payoffDays: 14 },
+      { date: "2026-10-03", type: "Rcpt", vchNo: null, narration: "UPI", debit: null, credit: 5000, balance: 3500 },
     ],
     totals: { debit: 8500, credit: 5000, closingBalance: 3500 },
   },
 };
 
 describe("PublicStatementView", () => {
-  it("shows the reconciling block (billed − under-verification = net) when payments are pending", () => {
+  it("renders the letterhead, heading and ageing tiles once", () => {
     render(<PublicStatementView data={base} />);
-    expect(screen.getByText("Total outstanding (as billed)")).toBeInTheDocument();
-    expect(screen.getByText("Less: payments under verification")).toBeInTheDocument();
-    expect(screen.getByText("− ₹5,000")).toBeInTheDocument();
-    expect(screen.getByText("Net balance")).toBeInTheDocument();
-    // Net balance and the ledger closing balance both read ₹3,500 (Dr) and tie out.
-    expect(screen.getAllByText("₹3,500 Dr").length).toBeGreaterThan(0);
-    // Customer identity shown, no internal code.
-    expect(screen.getAllByText("Sri Venkateswara Auto Spares").length).toBeGreaterThan(0);
+    expect(screen.getByText("Distribution OS")).toBeInTheDocument();
+    expect(screen.getByText("Ph: 7989280193")).toBeInTheDocument();
+    expect(screen.getByText("GSTIN: 36ABCDE1234F1Z5")).toBeInTheDocument();
+    expect(screen.getByText("Statement of account")).toBeInTheDocument();
+    expect(screen.getByText("Sri Venkateswara Auto Spares")).toBeInTheDocument();
     expect(screen.getByText("Secunderabad")).toBeInTheDocument();
-    // A still-unpaid sale shows the paid-off status.
-    expect(screen.getAllByText("Unpaid").length).toBeGreaterThan(0);
+    expect(screen.getByText("0–30 DAYS")).toBeInTheDocument();
+    expect(screen.getByText("61+ DAYS")).toBeInTheDocument();
   });
 
-  it("shows a plain total (no reconciling block) when nothing is pending", () => {
+  it("renders the desktop table columns and both-layout ledger content", () => {
+    render(<PublicStatementView data={base} />);
+    // Table-only headers.
+    expect(screen.getByText("Vch / Invoice No.")).toBeInTheDocument();
+    expect(screen.getByText("Debit")).toBeInTheDocument();
+    expect(screen.getByText("Credit")).toBeInTheDocument();
+    expect(screen.getByText("Paid off")).toBeInTheDocument();
+    // Row content appears in BOTH the table and the mobile card.
+    expect(screen.getAllByText("Invoice").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Payment received (UPI)").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("8,500.00 Dr").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("14 days · Unpaid").length).toBeGreaterThan(0);
+    // The signed delta is a mobile-only element (desktop uses Debit/Credit columns).
+    expect(screen.getByText("+ ₹8,500.00")).toBeInTheDocument();
+    // Opening + closing rows (mobile labels; desktop differs/duplicates).
+    expect(screen.getByText("Opening balance")).toBeInTheDocument();
+    expect(screen.getAllByText("Closing (Debit) balance").length).toBeGreaterThan(0);
+  });
+
+  it("shows a single 'Total outstanding' line (BDMS-style, no reconciling block)", () => {
+    render(<PublicStatementView data={base} />);
+    expect(screen.getByText("Total outstanding")).toBeInTheDocument();
+    // = data.totalOutstanding (also appears in the 0–30 ageing tile here).
+    expect(screen.getAllByText("₹8,500.00").length).toBeGreaterThan(0);
+    // No under-verification reconciliation UI (BDMS has no such concept).
+    expect(screen.queryByText("Net balance")).not.toBeInTheDocument();
+    expect(screen.queryByText(/payments under verification/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Total outstanding (as billed)")).not.toBeInTheDocument();
+  });
+
+  it("shows paid invoices with just 'N days' (no status word)", () => {
     render(
       <PublicStatementView
-        data={{ ...base, paymentsUnderVerification: 0, totalOutstanding: 3500, ledger: { ...base.ledger, rows: [], totals: { debit: 0, credit: 0, closingBalance: 3500 } } }}
+        data={{
+          ...base,
+          paymentsUnderVerification: 0,
+          ledger: {
+            ...base.ledger,
+            rows: [
+              { date: "2026-06-13", type: "Sale", vchNo: "BAL/0112", narration: "Sales", debit: 7180, credit: null, balance: 7180, paidOff: true, payoffDays: 6 },
+            ],
+            totals: { debit: 7180, credit: 0, closingBalance: 0 },
+          },
+        }}
       />,
     );
-    expect(screen.getByText("Total outstanding")).toBeInTheDocument();
-    expect(screen.queryByText("Net balance")).not.toBeInTheDocument();
-    expect(screen.queryByText("Less: payments under verification")).not.toBeInTheDocument();
+    expect(screen.getAllByText("6 days").length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Unpaid|Partially paid/)).not.toBeInTheDocument();
   });
 });

@@ -13,6 +13,9 @@ export interface StatementLedgerRow {
   balance: number;
   paidOff?: boolean;
   partiallyPaid?: boolean;
+  /** Sale rows only: days from the invoice date until it was paid off (when
+   *  `paidOff`), else days outstanding so far. Drives the "N days" row sub-line. */
+  payoffDays?: number | null;
 }
 
 export interface PublicStatement {
@@ -24,6 +27,8 @@ export interface PublicStatement {
     city: string;
     state: string;
     pincode: string;
+    /** Distributor contact number, printed as the "Ph: …" letterhead line. */
+    phone?: string;
   };
   customer: { name: string; city: string | null };
   asOf: string;

@@ -13,11 +13,12 @@ const cfg = { apiBaseUrl: "x", authToken: "t" };
 const openMenu = () => fireEvent.click(screen.getByLabelText("More actions"));
 const clickCopy = () => fireEvent.click(screen.getByText("Copy ledger link"));
 const setClipboard = (writeText: () => Promise<void>) => Object.assign(navigator, { clipboard: { writeText } });
+const setExecCommand = (ok: boolean) => Object.assign(document, { execCommand: vi.fn(() => ok) });
 
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
 
 describe("CustomerStatementLinkMenu", () => {
-  it("mints the token, copies the link, shows Copied ✓, then clears it", async () => {
+  it("mints the token, copies the link via the async API, shows Copied ✓, then clears it", async () => {
     vi.useFakeTimers();
     const writeText = vi.fn().mockResolvedValue(undefined);
     setClipboard(writeText);
@@ -27,7 +28,8 @@ describe("CustomerStatementLinkMenu", () => {
     await act(async () => { clickCopy(); });
     expect(screen.getByText("Copied ✓")).toBeInTheDocument();
     expect(writeText).toHaveBeenCalledWith(expect.stringContaining("/statement/abc"));
-    expect(screen.getByText(/\/statement\/abc/)).toBeInTheDocument(); // link shown
+    // The raw URL is never rendered — it is copied directly, not shown.
+    expect(screen.queryByText(/\/statement\/abc/)).not.toBeInTheDocument();
     await act(async () => { vi.advanceTimersByTime(2500); }); // the copied flag clears
     expect(screen.queryByText("Copied ✓")).not.toBeInTheDocument();
   });
@@ -43,13 +45,25 @@ describe("CustomerStatementLinkMenu", () => {
     await act(async () => { resolve({ token: "x" }); });
   });
 
-  it("hints manual copy when the clipboard is blocked", async () => {
+  it("falls back to execCommand (no error shown) when the async clipboard is blocked", async () => {
     apiRequest.mockResolvedValue({ token: "abc" });
     setClipboard(vi.fn().mockRejectedValue(new Error("blocked")));
+    setExecCommand(true); // legacy copy succeeds
     render(<CustomerStatementLinkMenu customerId="c1" actionConfig={cfg} />);
     openMenu();
     clickCopy();
-    await waitFor(() => expect(screen.getByText(/select the link below/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Copied ✓")).toBeInTheDocument());
+    expect(screen.queryByText(/Couldn't copy/)).not.toBeInTheDocument();
+  });
+
+  it("shows an error only when BOTH clipboard methods fail", async () => {
+    apiRequest.mockResolvedValue({ token: "abc" });
+    setClipboard(vi.fn().mockRejectedValue(new Error("blocked")));
+    setExecCommand(false); // legacy copy also fails
+    render(<CustomerStatementLinkMenu customerId="c1" actionConfig={cfg} />);
+    openMenu();
+    clickCopy();
+    await waitFor(() => expect(screen.getByText(/Couldn't copy the link/)).toBeInTheDocument());
   });
 
   it("surfaces an error when minting fails", async () => {

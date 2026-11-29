@@ -17,6 +17,35 @@ function copyStatusLabel(busy: boolean, copied: boolean): string {
   return "";
 }
 
+/**
+ * Copy text to the clipboard. Tries the async Clipboard API first, then falls
+ * back to a hidden-textarea `execCommand('copy')` for webviews / insecure
+ * contexts where the async API is blocked (the desktop app shell is one). Returns
+ * whether the copy succeeded.
+ */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    // Async API blocked — fall through to the legacy selection copy.
+  }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.top = "-9999px";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 export function CustomerStatementLinkMenu({
   customerId,
   actionConfig,
@@ -32,7 +61,6 @@ export function CustomerStatementLinkMenu({
 }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [url, setUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -46,14 +74,11 @@ export function CustomerStatementLinkMenu({
         `/customers/${customerId}/statement-token`,
       );
       const link = `${window.location.origin}/statement/${token}`;
-      setUrl(link);
-      try {
-        await navigator.clipboard.writeText(link);
+      if (await copyText(link)) {
         setCopied(true);
         setTimeout(() => setCopied(false), 2500);
-      } catch {
-        // Clipboard blocked (older webview) — leave the link visible to copy by hand.
-        setError("Couldn't copy automatically — select the link below.");
+      } else {
+        setError("Couldn't copy the link. Please try again.");
       }
     } catch (e) {
       setError(errorMessage(e, "Couldn't generate the link. Please try again."));
@@ -109,11 +134,6 @@ export function CustomerStatementLinkMenu({
             </span>
           </button>
 
-          {url ? (
-            <p className="mt-2 select-all break-all rounded-md bg-muted/40 px-2.5 py-2 font-mono text-[11.5px] text-muted-foreground">
-              {url}
-            </p>
-          ) : null}
           {error ? <p className="mt-2 px-1 text-[12px] text-red-600">{error}</p> : null}
         </div>
       </PopoverContent>

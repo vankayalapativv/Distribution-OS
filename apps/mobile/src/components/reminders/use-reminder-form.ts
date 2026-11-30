@@ -1,8 +1,9 @@
-import { useQuery } from "@tanstack/react-query";
 import { useLocalSearchParams } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import { useAuth } from "../../lib/auth";
+import { cacheKeys } from "../../lib/cache-keys";
 import { fetchSeCustomers, type DirectoryCustomer } from "../../lib/customer-directory";
+import { useCachedQuery } from "../../lib/use-cached-query";
 import { getLocalDb } from "../../lib/db";
 import { getReminderById } from "../../lib/reminders";
 
@@ -23,10 +24,18 @@ export function useReminderForm() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // Online-only, SE-scoped: /customers returns ONLY this SE's own customers.
-  const customersQuery = useQuery({
+  // SE-scoped customer directory. MUST go through useCachedQuery like the
+  // Customers tab (same ["customers"] key AND cacheKey): both hooks share that
+  // React-Query entry, and useCachedQuery stores a WRAPPED { data, fromCache }
+  // value under it. A plain useQuery here read that wrapper as `data`, so
+  // `allCustomers.filter(...)` blew up with "undefined is not a function" the
+  // moment you typed in the picker (the memo only hits .filter once the search is
+  // non-empty). Sharing the hook keeps the shape consistent (and adds the offline
+  // cache for free).
+  const customersQuery = useCachedQuery<DirectoryCustomer[]>({
     queryKey: ["customers"],
-    queryFn: () => fetchSeCustomers(token),
+    cacheKey: cacheKeys.customersList,
+    fetcher: () => fetchSeCustomers(token),
     enabled: Boolean(token),
   });
   const allCustomers = customersQuery.data ?? [];

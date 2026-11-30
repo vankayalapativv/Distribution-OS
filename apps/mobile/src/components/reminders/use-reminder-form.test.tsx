@@ -10,6 +10,14 @@ vi.mock("../../lib/auth", () => ({
 const fetchSeCustomers = vi.fn<(...a: unknown[]) => Promise<unknown>>();
 vi.mock("../../lib/customer-directory", () => ({ fetchSeCustomers: (...a: unknown[]) => fetchSeCustomers(...a) }));
 
+// The form shares the ["customers"] cache with the Customers tab via useCachedQuery;
+// stub the SQLite-backed cache layer so the hook runs in jsdom. cachedFetch wraps
+// the fetcher result as { data, fromCache } (exactly what lands in the shared cache).
+vi.mock("../../lib/read-cache", () => ({
+  readCache: () => null,
+  cachedFetch: async (_k: string, f: () => Promise<unknown>) => ({ data: await f(), fromCache: false }),
+}));
+
 const getLocalDb = vi.fn<() => unknown>(() => ({}));
 const getReminderById = vi.fn<(...a: unknown[]) => unknown>();
 vi.mock("../../lib/db", () => ({ getLocalDb: () => getLocalDb() }));
@@ -45,6 +53,25 @@ describe("useReminderForm", () => {
     expect(result.current.whenLabel).toMatch(/·/);
     await waitFor(() => expect(result.current.customersQuery.data).toHaveLength(2));
     act(() => result.current.setCustomerSearch("mg")); // matches by address
+    await waitFor(() => expect(result.current.filteredCustomers.map((c) => c.id)).toEqual(["c1"]));
+  });
+
+  it("exposes an ARRAY even when the shared ['customers'] cache holds the wrapped {data,fromCache} shape", async () => {
+    // Reproduces the crash: the Customers tab (useCachedQuery) seeds ["customers"]
+    // with a WRAPPED object. A plain useQuery here read that wrapper as `data`, so
+    // `allCustomers.filter(...)` threw "undefined is not a function" on the first
+    // keystroke. Sharing useCachedQuery unwraps it back to the array.
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(["customers"], {
+      data: [{ id: "c1", name: "Acme Traders", code: "AC", address: "MG Road", phone: null, city: null }],
+      fromCache: true,
+    });
+    const seededWrapper = ({ children }: { children: React.ReactNode }) =>
+      React.createElement(QueryClientProvider, { client }, children);
+
+    const { result } = renderHook(() => useReminderForm(), { wrapper: seededWrapper });
+    await waitFor(() => expect(Array.isArray(result.current.customersQuery.data)).toBe(true));
+    act(() => result.current.setCustomerSearch("acme")); // the keystroke that used to crash
     await waitFor(() => expect(result.current.filteredCustomers.map((c) => c.id)).toEqual(["c1"]));
   });
 

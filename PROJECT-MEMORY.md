@@ -3624,3 +3624,13 @@ Connecting Claude to the MCP (`distribution-os-mcp.vardhansystems.workers.dev`) 
 **Verified (auth-free):** `/health`→200; `/register`→201; `POST /authorize` + PKCE + wrong passphrase → **401 "Incorrect passphrase"** (was 500); `/admin/status` + bearer → 200 `{enabled:true, replicaConfigured:true}`, 2 enabled enterprises. A correct passphrase now completes the OAuth connect.
 
 **⚠️ Follow-up:** the old `neondb_owner` primary credential leaked to a debug screen during triage (nothing left the machine) — rotate it in Neon.
+
+---
+
+## Mobile Play Store — v1.0.4 LIVE (current production, 2026-12-02)
+
+**apps/mobile v1.0.4 / versionCode 9 is the current live production release on Google Play** (India, 100%, Managed publishing OFF). Verified in Play Console: Production → "Active · Latest release: 9 (1.0.4)". EAS build `ba429322` (`playstore`→AAB), commits `d5c0468` (fix) + `0c30fc6` (version bump). Supersedes 1.0.3 (vc8) / 1.0.2 (vc7).
+
+**Payload:** the reminder customer-picker crash fix — a React-Query `["customers"]` key collision where the reminder form's plain `useQuery` read `useCachedQuery`'s wrapped `{data,fromCache}` value, so `allCustomers.filter(...)` threw "undefined is not a function" on the first keystroke in the reminder customer search. Fix: the reminder form (`components/reminders/use-reminder-form.ts`) now uses `useCachedQuery` (same key AND cacheKey) like the Customers tab. Verified live on an Android emulator (new + edit flows).
+
+**⚠️ Store propagation lag:** "approved/live in the console" ≠ every device updated instantly. On 2026-12-02 a fresh Play-Store install on an emulator still pulled 1.0.2 (vc7) while the console already showed 1.0.4 as the active release — Google's CDN/device-eligibility rollout takes time. Expect this gap on every release.

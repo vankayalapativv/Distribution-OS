@@ -3655,3 +3655,19 @@ Connecting Claude to the MCP (`distribution-os-mcp.vardhansystems.workers.dev`) 
 - Root `build:shared` script (single source of truth) = `pnpm --filter @distribution-os/shared run build`; root `postinstall` runs it, so every `pnpm install` regenerates `dist/`.
 - `apps/web` + `apps/api` **deploy** scripts prepend `pnpm -w run build:shared` (both bypass turbo, so `^build` wouldn't rebuild shared otherwise). AGENTS.md web-deploy description updated to match.
 - vitest wired into `packages/shared`: `build` uses `tsconfig.json` (excludes `*.test.ts` → stays out of `dist`), `typecheck` uses `tsconfig.test.json` (includes tests).
+
+---
+
+## Credit gate — opening-balance overdue now respects credit_days (2026-12-03)
+
+**Bug:** `getCustomerCreditStatus` (`apps/api/src/services/customers.ts`) — the single source of truth for `creditBlocked` + `creditOverdueDays`, read by the customer-detail header and the `/customers/:id/invoices` endpoint the **mobile credit gate** uses — blocked customers who were still **within terms**. The **opening-balance** overdue arm ignored the customer's `credit_days`: an opening balance counted as overdue the instant `as_of_date` passed, so any customer with an opening balance + outstanding > 0 was blocked immediately.
+
+**Fix (one predicate):** openings are overdue only when `(now() at time zone 'Asia/Kolkata')::date > ob.as_of_date + ${creditOverdueDays}::int` — mirrors the invoice rule `due_date = invoice_date + credit_days`. `creditOverdueDays = coalesce(credit_days,0)`, bound as a **parameter** (no injection). Block rule otherwise unchanged: `role !== "SUPER_ADMIN" && totalOutstanding > 0 && (invoiceOverdue || openingOverdue)`. **General correctness change — affects ALL enterprises** via RLS, not one tenant.
+
+**Two clocks (intentional, user-confirmed):** Clock A = this blocking gate (offset by `credit_days`). Clock B = dues ageing (`/dues/*`, `runDuesMaintenance`) ages from the raw invoice / as-of date with **no** `credit_days` offset — stays as-is ("this is correct only").
+
+**Verified:** emulator end-to-end (SE Murali) — within-terms unblocked, past-terms blocked with the correct per-customer banner; live-DB analysis of Murali's 109 customers: **103 blocked (buggy) → 20 blocked (fixed)**, every newly-unblocked within terms, every still-blocked genuinely past terms. `apps/api` suite **1555 passed / 12 skipped**; `tsc --noEmit` clean. `/security-review` of the diff → **no HIGH/MEDIUM findings**.
+
+**Tests:** strengthened offline text-guard in `customers.test.ts` (pins the full opening-overdue predicate: outstanding filter + IST strict-`>` + `credit_days` offset) + new opt-in DB test `customers-credit-db.test.ts` (read-only, seedless CTE, gated on `TEST_DATABASE_URL` **only** — no `DATABASE_URL` fallback, so the default suite makes no network call).
+
+**⚠️ Status: UNCOMMITTED + UNDEPLOYED** (user chose to hold). Three files: `customers.ts` (fix), `customers.test.ts` (guard), `customers-credit-db.test.ts` (new). Deploy is **api-only, manual**: `pnpm -C apps/api run deploy`. No web change needed.

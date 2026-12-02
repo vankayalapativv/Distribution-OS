@@ -35,6 +35,15 @@ export default function AdminSettingsScreen() {
           </View>
         </View>
 
+        {/* Expenses — Super Admins can submit their own expense claims (same
+            flow as field roles: submit → approve → reimburse). */}
+        <View className="gap-2">
+          <SectionLabel>Expenses</SectionLabel>
+          <View className="overflow-hidden rounded-3xl border border-border bg-card">
+            <Row label="My expense claims" onPress={() => router.push("/settings/expenses")} />
+          </View>
+        </View>
+
         {/* App */}
         <View className="gap-2">
           <SectionLabel>App</SectionLabel>

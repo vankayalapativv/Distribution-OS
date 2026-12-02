@@ -113,10 +113,25 @@ describe("expense-claims routes", () => {
     expect(res.status).toBe(422);
   });
 
-  test("an office role cannot submit (field-only)", async () => {
+  test("MANAGER / ACCOUNTANT cannot submit (not submitter roles)", async () => {
     const { default: app } = await import("../index");
-    const res = await app.request("/api/v1/expense-claims", { method: "POST", headers: authHeaders("neon-manager"), body: submitForm() }, env);
-    expect(res.status).toBe(403);
+    for (const who of ["neon-manager", "neon-accountant"] as const) {
+      const res = await app.request("/api/v1/expense-claims", { method: "POST", headers: authHeaders(who), body: submitForm() }, env);
+      expect(res.status).toBe(403);
+    }
+  });
+
+  test("SUPER_ADMIN can submit a claim (2026-12 — SA is a submitter too)", async () => {
+    const { default: app } = await import("../index");
+    const res = await app.request("/api/v1/expense-claims", { method: "POST", headers: authHeaders("neon-super-admin"), body: submitForm() }, env);
+    expect(res.status).toBe(201);
+    expect((await res.json()).data).toMatchObject({ id: CLAIM_ID, status: "submitted" });
+  });
+
+  test("SUPER_ADMIN can list categories + their own claims", async () => {
+    const { default: app } = await import("../index");
+    expect((await app.request("/api/v1/expense-claims/categories", { headers: authHeaders("neon-super-admin") }, env)).status).toBe(200);
+    expect((await app.request("/api/v1/expense-claims/mine", { headers: authHeaders("neon-super-admin") }, env)).status).toBe(200);
   });
 
   test("submit without storage configured is 500", async () => {

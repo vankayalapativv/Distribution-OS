@@ -49,13 +49,17 @@ describe("reimbursements routes", () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json(installAuthFetchMock()));
   });
 
-  test("SE sees their own reimbursements; office is forbidden on /mine", async () => {
+  test("SE + SUPER_ADMIN see their own reimbursements; MANAGER/ACCOUNTANT forbidden on /mine", async () => {
     const { default: app } = await import("../index");
     const ok = await app.request("/api/v1/reimbursements/mine", { headers: authHeaders("neon-se") }, env);
     expect(ok.status).toBe(200);
     expect((await ok.json()).data).toMatchObject({ owedTotal: 450 });
-    const no = await app.request("/api/v1/reimbursements/mine", { headers: authHeaders("neon-manager") }, env);
-    expect(no.status).toBe(403);
+    // Super Admin is a submitter too (2026-12) → may read their own reimbursements.
+    expect((await app.request("/api/v1/reimbursements/mine", { headers: authHeaders("neon-super-admin") }, env)).status).toBe(200);
+    // The pure office roles (not submitters) stay out of /mine.
+    for (const who of ["neon-manager", "neon-accountant"] as const) {
+      expect((await app.request("/api/v1/reimbursements/mine", { headers: authHeaders(who) }, env)).status).toBe(403);
+    }
   });
 
   test("office sees per-person balances; SE is forbidden", async () => {

@@ -24,6 +24,9 @@ describe("AdminSettingsScreen", () => {
     expect(screen.queryByText("Edit profile")).not.toBeInTheDocument();
     fireEvent.click(screen.getByText("Change password"));
     expect(router.push).toHaveBeenCalledWith("/settings/password");
+    // Super Admins can submit their own expense claims (2026-12).
+    fireEvent.click(screen.getByText("My expense claims"));
+    expect(router.push).toHaveBeenCalledWith("/settings/expenses");
     fireEvent.click(screen.getByText("Help"));
     expect(router.push).toHaveBeenCalledWith("/settings/about");
     fireEvent.click(screen.getByText("Log out"));

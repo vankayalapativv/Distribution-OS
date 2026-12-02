@@ -12,14 +12,16 @@ import {
 } from "../services/reimbursement-payables";
 import type { ApiEnv, Role } from "../types";
 
-const FIELD_ROLES: Role[] = ["SALES_EXECUTIVE", "LOGISTICS"];
+// Who can read their OWN reimbursements from mobile — mirrors the claim
+// submitters (field roles + Super Admin, 2026-12).
+const SUBMITTER_ROLES: Role[] = ["SALES_EXECUTIVE", "LOGISTICS", "SUPER_ADMIN"];
 const OFFICE_ROLES: Role[] = ["SUPER_ADMIN", "MANAGER", "ACCOUNTANT"];
 const PAY = "action:expenditures.reimbursements.pay";
 
 export const reimbursementsRoutes = new Hono<ApiEnv>()
   // Field: what the company owes me + my reimbursement history.
   .get("/mine", async (c) => {
-    const auth = requireRole(c, FIELD_ROLES);
+    const auth = requireRole(c, SUBMITTER_ROLES);
     return c.json(success(c, await myReimbursements(getSqlClient(c), auth.userId!)));
   })
 

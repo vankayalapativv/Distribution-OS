@@ -19,7 +19,11 @@ import {
 import { getExpenditureBill, uploadExpenditureBill } from "../services/expenditures";
 import type { ApiEnv, Role } from "../types";
 
-const FIELD_ROLES: Role[] = ["SALES_EXECUTIVE", "LOGISTICS"];
+// Who may SUBMIT an expense claim from the mobile app. Field roles + Super Admin
+// (2026-12: SA can post their own expenses too; they ride the identical
+// submit → office-approve → book+reimburse flow, and — being an office role — can
+// approve their own claim). MANAGER/ACCOUNTANT stay web-only (approver side).
+const SUBMITTER_ROLES: Role[] = ["SALES_EXECUTIVE", "LOGISTICS", "SUPER_ADMIN"];
 const OFFICE_ROLES: Role[] = ["SUPER_ADMIN", "MANAGER", "ACCOUNTANT"];
 const APPROVE = "action:expenditures.claims.approve";
 
@@ -42,7 +46,7 @@ function claimFromForm(form: FormData): ClaimInput {
 export const expenseClaimsRoutes = new Hono<ApiEnv>()
   // Field: submit a claim with its REQUIRED receipt (one multipart request).
   .post("/", async (c) => {
-    const auth = requireRole(c, FIELD_ROLES);
+    const auth = requireRole(c, SUBMITTER_ROLES);
     const bucket = requireBucket(c.env.PHOTOS);
     const form = await c.req.formData().catch(() => null);
     const file = form?.get("file");
@@ -65,20 +69,20 @@ export const expenseClaimsRoutes = new Hono<ApiEnv>()
 
   // Field: the categories a claim can be filed under (active + variable).
   .get("/categories", async (c) => {
-    requireRole(c, FIELD_ROLES);
+    requireRole(c, SUBMITTER_ROLES);
     return c.json(success(c, await listClaimCategories(getSqlClient(c))));
   })
 
   // Field: my own claims (any status).
   .get("/mine", async (c) => {
-    const auth = requireRole(c, FIELD_ROLES);
+    const auth = requireRole(c, SUBMITTER_ROLES);
     return c.json(success(c, await listClaims(getSqlClient(c), { submittedBy: auth.userId! })));
   })
 
   // Field: edit a not-yet-approved claim (multipart). Sends the fields and an
   // OPTIONAL replacement receipt — omit the file to keep the existing one.
   .post("/:id/resubmit", async (c) => {
-    const auth = requireRole(c, FIELD_ROLES);
+    const auth = requireRole(c, SUBMITTER_ROLES);
     const sql = getSqlClient(c);
     const form = await c.req.formData().catch(() => null);
     if (!form) throw new ApiError("VALIDATION", "Expected form data.", 422);

@@ -133,8 +133,9 @@ export async function fetchGodownBreakdown(cfg: ActionConfig): Promise<GodownBre
 }
 
 export interface GrnDoc { id: string; docNumber: string; date: string; party: string; reference: string | null; locationName: string; value: number; lineCount: number; status: string }
-export interface TransferDoc { id: string; docNumber: string; date: string; route: string; lineCount: number; status: string }
+export interface TransferDoc { id: string; docNumber: string; date: string; route: string; lineCount: number; status: string; value: number }
 export interface AdjustmentDoc { id: string; docNumber: string; date: string; reason: string; note: string | null; locationName: string; lineCount: number }
+export interface OpeningDoc { id: string; docNumber: string; date: string; locationName: string; value: number; lineCount: number }
 
 function docQuery<T>(path: string) {
   return (cfg: ActionConfig, f: { locationId?: string; page: number; pageSize: number }) => {
@@ -167,6 +168,7 @@ export async function fetchInvoiceStockLots(cfg: ActionConfig, invoiceId: string
 export const fetchGrns = docQuery<GrnDoc>("/stock/grn");
 export const fetchTransfers = docQuery<TransferDoc>("/stock/transfers");
 export const fetchAdjustments = docQuery<AdjustmentDoc>("/stock/adjustments");
+export const fetchOpenings = docQuery<OpeningDoc>("/stock/openings");
 
 // ── Single-document detail (row-click drawers) ──
 export interface GrnDetailLine {
@@ -178,6 +180,11 @@ export interface TransferDetailLine { productName: string; packSizeLitres: numbe
 export interface TransferDetail { id: string; docNumber: string; date: string; status: string; fromName: string; toName: string; note: string | null; lines: TransferDetailLine[] }
 export interface AdjustmentDetailLine { productName: string; packSizeLitres: number; unit: StockUnit; brand: string | null; deltaUnits: number }
 export interface AdjustmentDetail { id: string; docNumber: string; date: string; reason: string; locationName: string; note: string | null; lines: AdjustmentDetailLine[] }
+export interface OpeningDetailLine {
+  productName: string; packSizeLitres: number; unit: StockUnit; brand: string | null; qtyUnits: number; rate: number | null; amount: number | null;
+  batchNumber: string | null; expiryDate: string | null; rackNo: string | null; shelfNo: string | null; binNo: string | null;
+}
+export interface OpeningDetail { id: string; docNumber: string; date: string; locationName: string; totalValue: number; lineCount: number; lines: OpeningDetailLine[] }
 
 export async function fetchGrnDetail(cfg: ActionConfig, id: string): Promise<GrnDetail> {
   return (await apiRequest<{ grn: GrnDetail }>(cfg, "GET", `/stock/grn/${id}`)).grn;
@@ -187,6 +194,9 @@ export async function fetchTransferDetail(cfg: ActionConfig, id: string): Promis
 }
 export async function fetchAdjustmentDetail(cfg: ActionConfig, id: string): Promise<AdjustmentDetail> {
   return (await apiRequest<{ adjustment: AdjustmentDetail }>(cfg, "GET", `/stock/adjustments/${id}`)).adjustment;
+}
+export async function fetchOpeningDetail(cfg: ActionConfig, id: string): Promise<OpeningDetail> {
+  return (await apiRequest<{ opening: OpeningDetail }>(cfg, "GET", `/stock/opening-detail?key=${encodeURIComponent(id)}`)).opening;
 }
 
 export async function fetchMovements(

@@ -7,7 +7,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { litres, formatDate } from "@/lib/format";
+import { formatDate } from "@/lib/format";
 import { formatMonthYear } from "@/components/form/month-year-field";
 import { errorMessage, type ActionConfig } from "@/lib/api-client";
 import { fetchInvoiceStockLots, packLabel, type InvoiceStockDetail } from "./stock-api";
@@ -19,25 +19,27 @@ function Body({ d }: Readonly<{ d: InvoiceStockDetail }>) {
   const backLabel = d.kind === "return" ? "Returned" : "Credited";
   if (d.lines.length === 0) return <p className="px-4 py-8 text-center text-sm text-muted-foreground">No batch-level stock movement recorded for this invoice.</p>;
   return (
-    <div className="overflow-hidden rounded-xl border border-border">
-      <table className="w-full text-sm">
-        <thead><tr className="border-b border-border bg-muted/40 text-[11px] tracking-wide text-muted-foreground">
-          <th className="px-4 py-2.5 text-left font-semibold">Product</th>
-          <th className="px-3 py-2.5 text-left font-semibold">Batch</th>
-          <th className="px-3 py-2.5 text-left font-semibold">Expiry</th>
-          <th className="px-4 py-2.5 text-right font-semibold">{deducted ? "Deducted" : backLabel}</th>
-        </tr></thead>
-        <tbody>
-          {d.lines.map((l, i) => (
-            <tr key={`${l.productName}-${l.batchNumber ?? ""}-${l.expiryDate ?? ""}-${i}`} className="border-b border-border/60 last:border-0">
-              <td className="px-4 py-2.5"><div className="font-medium text-foreground">{l.productName}</div><div className="text-xs text-muted-foreground">{packLabel(l.packSizeLitres, l.unit)}</div></td>
-              <td className="px-3 py-2.5 font-mono text-xs">{l.batchNumber ?? "—"}</td>
-              <td className="px-3 py-2.5">{l.expiryDate ? formatMonthYear(l.expiryDate) : "—"}</td>
-              <td className={`px-4 py-2.5 text-right font-mono font-semibold ${deducted ? "text-red-600 dark:text-red-400" : "text-green-700 dark:text-green-400"}`}>{deducted ? "−" : "+"}{l.qtyUnits}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+    <div className="overflow-hidden rounded-md border border-border">
+      <div className="max-h-[52vh] overflow-y-auto">
+        <table className="w-full text-sm">
+          <thead className="sticky top-0 z-10"><tr className="border-b border-border bg-muted text-[11px] tracking-wide text-muted-foreground">
+            <th className="px-4 py-2.5 text-left font-semibold">Product</th>
+            <th className="px-3 py-2.5 text-left font-semibold">Batch</th>
+            <th className="px-3 py-2.5 text-left font-semibold">Expiry</th>
+            <th className="px-4 py-2.5 text-right font-semibold">{deducted ? "Deducted" : backLabel}</th>
+          </tr></thead>
+          <tbody>
+            {d.lines.map((l, i) => (
+              <tr key={`${l.productName}-${l.batchNumber ?? ""}-${l.expiryDate ?? ""}-${i}`} className="border-b border-border/60 last:border-0">
+                <td className="px-4 py-2.5 align-top"><div className="font-medium text-foreground">{l.productName}</div><div className="text-xs text-muted-foreground">{packLabel(l.packSizeLitres, l.unit)}</div></td>
+                <td className="px-3 py-2.5 align-top font-mono text-xs">{l.batchNumber ?? "—"}</td>
+                <td className="px-3 py-2.5 align-top">{l.expiryDate ? formatMonthYear(l.expiryDate) : "—"}</td>
+                <td className={`px-4 py-2.5 text-right align-top font-mono font-semibold ${deducted ? "text-red-600 dark:text-red-400" : "text-green-700 dark:text-green-400"}`}>{deducted ? "−" : "+"}{l.qtyUnits}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

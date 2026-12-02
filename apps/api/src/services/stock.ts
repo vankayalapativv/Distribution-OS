@@ -41,7 +41,26 @@ function lotIdentityKey(l: { productId: string; packSizeLitres: number; brand: s
   // Rate is part of the identity (matches `stock_lots_identity_idx`'s coalesce(rate,-1)):
   // the same batch + expiry received at a different rate is a DISTINCT lot, so each
   // parcel keeps its own purchase cost for per-batch FEFO costing.
-  return [l.productId, num(l.packSizeLitres), l.brand ?? "", l.batchNumber ?? "", ymd(l.expiryDate), l.rate == null ? -1 : num(l.rate)].join("|");
+  //
+  // Rate is ROUNDED to the column's scale (numeric(_,4)) before it enters the key.
+  // The caller builds this map from the DB read-back (already rounded to 4dp) but
+  // looks it up with the RAW input rate; a computed rate carrying >4 decimals (e.g.
+  // an imported amount÷qty like 751.23263) would otherwise key differently on the
+  // two sides, the lookup would miss, and the lot would be left at qty 0 with a
+  // batch-less movement while the balance still moved ("phantom stock"). Rounding
+  // here keeps both sides identical. See `mustGetLotId`.
+  const rate = l.rate == null ? -1 : Math.round(num(l.rate) * 1e4) / 1e4;
+  return [l.productId, num(l.packSizeLitres), l.brand ?? "", l.batchNumber ?? "", ymd(l.expiryDate), rate].join("|");
+}
+
+/** Resolve a lot id from an `ensureLots` map, failing LOUD on a miss. A silent
+ *  miss (the old `map.get(key)!`) wrote a movement with a null batch link and left
+ *  the lot at qty 0 while the balance still moved — phantom stock. Throwing here
+ *  rolls the whole stock operation back instead of corrupting on-hand. */
+function mustGetLotId(map: Map<string, string>, key: string): string {
+  const id = map.get(key);
+  if (!id) throw new ApiError("STOCK_LOT_UNRESOLVED", "Could not match a received line to its stock lot.", 500);
+  return id;
 }
 
 /** A line that becomes (or adds to) a batch lot. */
@@ -466,6 +485,11 @@ export async function listTransfers(sql: SqlClient, f: DocListFilter) {
     select t.id, t.transfer_number as "transferNumber", t.transfer_date as "transferDate",
            fl.name as "fromName", tl.name as "toName", t.status,
            (select count(*) from stock_transfer_items ti where ti.transfer_id = t.id) as "lineCount",
+           -- Value of goods moved: qty moved × the source lot's purchase rate, per line.
+           (select coalesce(sum(ti.qty_units * coalesce(sl.rate, 0)), 0)
+              from stock_transfer_items ti
+              join stock_lots sl on sl.id = ti.from_batch_id
+              where ti.transfer_id = t.id) as "value",
            count(*) over () as "totalCount"
     from stock_transfers t
     join stock_locations fl on fl.id = t.from_location_id
@@ -478,6 +502,7 @@ export async function listTransfers(sql: SqlClient, f: DocListFilter) {
     rows: rows.map((r) => ({
       id: str(r.id), docNumber: str(r.transferNumber), date: str(r.transferDate),
       route: `${str(r.fromName)} → ${str(r.toName)}`, lineCount: num(r.lineCount), status: str(r.status),
+      value: num(r.value),
     })),
     total: rows.length > 0 ? num(rows[0].totalCount) : 0, page, pageSize,
   };
@@ -503,6 +528,45 @@ export async function listAdjustments(sql: SqlClient, f: DocListFilter) {
       id: str(r.id), docNumber: str(r.adjustmentNumber), date: str(r.adjustmentDate),
       reason: str(r.reason), note: r.note == null ? null : str(r.note),
       locationName: str(r.locationName), lineCount: num(r.lineCount),
+    })),
+    total: rows.length > 0 ? num(rows[0].totalCount) : 0, page, pageSize,
+  };
+}
+
+/** Synthetic document code for an opening-stock entry (no header table). */
+function openingDocNumber(openingDate: string): string {
+  return `OPEN-${openingDate.slice(0, 10).replace(/-/g, "")}`;
+}
+
+/** Posted opening-stock entries (the Opening tab / activity feed). Opening stock has
+ *  no header table, so each "Save opening stock" is reconstructed as one pseudo-document
+ *  grouped by (godown, opening_date, created_at) — every line of one submission shares an
+ *  identical transaction `created_at`. The row `id` round-trips that key as
+ *  `${locationId}__${createdAtText}` for the detail drawer. `created_at` is emitted as
+ *  ::text so the id carries the stored MICROSECOND precision (the driver's Date is only
+ *  millisecond-precise); getOpeningDoc matches it back for exact equality, so two
+ *  submissions that share a millisecond can never collapse into one drawer. */
+export async function listOpenings(sql: SqlClient, f: DocListFilter) {
+  const loc = f.locationId?.trim() || null;
+  const { pageSize, page, offset } = pageOf(f);
+  const rows = await sql`
+    /* list_openings */
+    select o.location_id as "locationId", l.name as "locationName",
+           o.opening_date as "openingDate", o.created_at::text as "createdAt",
+           count(*) as "lineCount", coalesce(sum(o.amount), 0) as "totalValue",
+           count(*) over () as "totalCount"
+    from opening_stock_items o join stock_locations l on l.id = o.location_id
+    where (${loc}::uuid is null or o.location_id = ${loc}::uuid)
+    group by o.location_id, l.name, o.opening_date, o.created_at
+    order by o.created_at desc
+    limit ${pageSize} offset ${offset}
+  `;
+  return {
+    rows: rows.map((r) => ({
+      id: `${str(r.locationId)}__${str(r.createdAt)}`,
+      docNumber: openingDocNumber(str(r.openingDate)),
+      date: str(r.openingDate), locationName: str(r.locationName),
+      value: num(r.totalValue), lineCount: num(r.lineCount),
     })),
     total: rows.length > 0 ? num(rows[0].totalCount) : 0, page, pageSize,
   };
@@ -707,6 +771,46 @@ export async function getAdjustment(sql: SqlClient, id: string) {
   };
 }
 
+/** One opening-stock entry (its lines) by its composite key `${locationId}__${createdAtText}`.
+ *  `createdAt` is the full-precision ::text timestamp listOpenings emitted (microseconds
+ *  intact), matched back with exact equality — so one submission = one `created_at` and two
+ *  submissions that merely share a millisecond stay separate drawers. */
+export async function getOpeningDoc(sql: SqlClient, key: string) {
+  const sep = key.indexOf("__");
+  if (sep < 0) throw new ApiError("NOT_FOUND", "Opening stock entry not found.", 404);
+  const locationId = key.slice(0, sep);
+  const createdAt = key.slice(sep + 2);
+  const lines = await sql`
+    /* get_opening_doc */
+    select p.product_name as "productName", o.pack_size_litres as "packSizeLitres", p.unit, o.brand,
+           o.qty_units as "qtyUnits", o.rate, o.amount,
+           o.batch_number as "batchNumber", o.expiry_date as "expiryDate",
+           o.rack_no as "rackNo", o.shelf_no as "shelfNo", o.bin_no as "binNo",
+           l.name as "locationName", o.opening_date as "openingDate"
+    from opening_stock_items o
+    join products p on p.id = o.product_id
+    join stock_locations l on l.id = o.location_id
+    where o.location_id = ${locationId}::uuid
+      and o.created_at = ${createdAt}::timestamptz
+    order by p.product_name
+  `;
+  if (lines.length === 0) throw new ApiError("NOT_FOUND", "Opening stock entry not found.", 404);
+  const h = lines[0];
+  const totalValue = lines.reduce((s, r) => s + (r.amount == null ? 0 : num(r.amount)), 0);
+  return {
+    id: key, docNumber: openingDocNumber(str(h.openingDate)), date: str(h.openingDate),
+    locationName: str(h.locationName), totalValue: round2(totalValue), lineCount: lines.length,
+    lines: lines.map((r) => ({
+      productName: str(r.productName), packSizeLitres: num(r.packSizeLitres), unit: stockUnit(r.unit),
+      brand: r.brand == null ? null : str(r.brand),
+      qtyUnits: num(r.qtyUnits), rate: r.rate == null ? null : num(r.rate), amount: r.amount == null ? null : num(r.amount),
+      batchNumber: r.batchNumber == null ? null : str(r.batchNumber),
+      expiryDate: r.expiryDate == null ? null : str(r.expiryDate),
+      rackNo: r.rackNo == null ? null : str(r.rackNo), shelfNo: r.shelfNo == null ? null : str(r.shelfNo), binNo: r.binNo == null ? null : str(r.binNo),
+    })),
+  };
+}
+
 /** Current balances for a set of SKUs at one location — the invoice hard-block pre-check. */
 export async function getBalancesForSkus(
   sql: SqlClient,
@@ -771,7 +875,7 @@ export async function postGrn(sql: SqlClient, userId: string, input: GrnInput) {
     const grnNo = await nextGrnNumber(sql);
     const grnId = crypto.randomUUID();
     const lots = await ensureLots(sql, input.locationId, userId, input.lines, "grn", grnId, input.receivedDate);
-    const lotId = (l: GrnInput["lines"][number]) => lots.get(lotIdentityKey(l))!;
+    const lotId = (l: GrnInput["lines"][number]) => mustGetLotId(lots, lotIdentityKey(l));
     const stmts = [
       sql`
         /* create_grn */
@@ -1189,7 +1293,7 @@ export async function postTransfer(sql: SqlClient, userId: string, input: Transf
     const destLots = await ensureLots(sql, input.toLocationId, userId, destLines, "transfer", trfId, input.transferDate);
     const destId = (l: TransferLineInput) => {
       const s = srcLots.get(l.fromBatchId)!;
-      return destLots.get(lotIdentityKey({ productId: l.productId, packSizeLitres: l.packSizeLitres, brand: s.brand, batchNumber: s.batchNumber, expiryDate: s.expiryDate, rate: s.rate }))!;
+      return mustGetLotId(destLots, lotIdentityKey({ productId: l.productId, packSizeLitres: l.packSizeLitres, brand: s.brand, batchNumber: s.batchNumber, expiryDate: s.expiryDate, rate: s.rate }));
     };
     const stmts = [
       sql`
@@ -1265,7 +1369,7 @@ export async function postAdjustment(sql: SqlClient, userId: string, input: Adju
       : new Map<string, string>();
     const lotIdFor = (l: AdjustmentLineInput) => l.deltaUnits < 0
       ? l.batchId!
-      : posLots.get(lotIdentityKey({ productId: l.productId, packSizeLitres: l.packSizeLitres, brand: l.brand, batchNumber: l.batchNumber, expiryDate: l.expiryDate }))!;
+      : mustGetLotId(posLots, lotIdentityKey({ productId: l.productId, packSizeLitres: l.packSizeLitres, brand: l.brand, batchNumber: l.batchNumber, expiryDate: l.expiryDate }));
     const stmts = [
       sql`
         /* create_adjustment */
@@ -1316,7 +1420,7 @@ export async function postOpening(sql: SqlClient, userId: string, input: Opening
   if (lines.length === 0) throw new ApiError("INVALID_FIELD", "Enter at least one opening quantity.", 422);
   if (lines.some((l) => !isPositiveRate(l.rate))) throw new ApiError("INVALID_FIELD", "Every opening line needs a rate greater than 0.", 422);
   const lots = await ensureLots(sql, input.locationId, userId, lines, "opening", null, input.openingDate);
-  const lotId = (l: (typeof lines)[number]) => lots.get(lotIdentityKey(l))!;
+  const lotId = (l: (typeof lines)[number]) => mustGetLotId(lots, lotIdentityKey(l));
   const stmts = [
     ...lines.map((l) => sql`
       /* create_opening_item */

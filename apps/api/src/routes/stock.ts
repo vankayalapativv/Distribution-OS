@@ -12,6 +12,7 @@ import {
   getAdjustment,
   getBalancesForSkus,
   getGrn,
+  getOpeningDoc,
   listNearExpiry,
   lookupProductStock,
   getInvoiceStockLots,
@@ -23,6 +24,7 @@ import {
   listGrns,
   listInvoiceStockActivity,
   listMovements,
+  listOpenings,
   listSkus,
   listTransfers,
   postAdjustment,
@@ -253,6 +255,11 @@ export const stockRoutes = new Hono<ApiEnv>()
     const result = await listAdjustments(getSqlClient(c), { locationId: c.req.query("locationId") ?? null, page: numOrNull(c.req.query("page")), pageSize: numOrNull(c.req.query("pageSize")) });
     return c.json(success(c, result));
   })
+  .get("/openings", async (c) => {
+    requireRole(c, [...OFFICE]);
+    const result = await listOpenings(getSqlClient(c), { locationId: c.req.query("locationId") ?? null, page: numOrNull(c.req.query("page")), pageSize: numOrNull(c.req.query("pageSize")) });
+    return c.json(success(c, result));
+  })
 
   // ── Single-document detail (row-click drawers) ──
   .get("/grn/:id", async (c) => {
@@ -269,6 +276,15 @@ export const stockRoutes = new Hono<ApiEnv>()
     requireRole(c, [...OFFICE]);
     const adjustment = await getAdjustment(getSqlClient(c), c.req.param("id"));
     return c.json(success(c, { adjustment }));
+  })
+  // Opening-stock entry detail — keyed by the composite `${locationId}__${createdAtISO}`
+  // (opening has no header table), passed as a query param since the key holds ':' and '__'.
+  .get("/opening-detail", async (c) => {
+    requireRole(c, [...OFFICE]);
+    const key = c.req.query("key");
+    if (!key) throw new ApiError("INVALID_FIELD", "key is required.", 422);
+    const opening = await getOpeningDoc(getSqlClient(c), key);
+    return c.json(success(c, { opening }));
   })
 
   // ── GRN (goods received → stock in) ──

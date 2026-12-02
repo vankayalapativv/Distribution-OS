@@ -23,8 +23,8 @@ import { formatMonthYear } from "@/components/form/month-year-field";
 import { errorMessage, type ActionConfig } from "@/lib/api-client";
 import {
   createLocation, fetchAdjustments, fetchBalances, fetchBalancesSummary, fetchGrns, fetchInvoiceActivity, fetchLocations,
-  fetchNearExpiry, fetchTransfers, packLabel, setReorder,
-  type AdjustmentDoc, type BalanceRow, type BalancesSummary, type GrnDoc, type InvoiceActivityRow, type NearExpiryRow, type TransferDoc,
+  fetchNearExpiry, fetchOpenings, fetchTransfers, packLabel, setReorder,
+  type AdjustmentDoc, type BalanceRow, type BalancesSummary, type GrnDoc, type InvoiceActivityRow, type NearExpiryRow, type OpeningDoc, type TransferDoc,
 } from "./stock-api";
 import { StockDocDetailDialog, type DocRef } from "./stock-doc-detail";
 import { StockLookupDialog } from "./stock-lookup-dialog";
@@ -108,10 +108,15 @@ function expirySeverity(d: number): { stripe: string; txt: string } {
 // Shared 6-column grid for the three home cards, so columns line up vertically across all cards.
 // Widths: wide name col · medium middle cols · compact right-hand columns.
 const HOME_COLS = ["w-[28%]", "w-[13%]", "w-[15%]", "w-[18%]", "w-[13%]", "w-[13%]"] as const;
-function HomeColGroup() {
-  // Static, fixed-length column set — index keys are stable here.
-  return <colgroup>{HOME_COLS.map((c, i) => <col key={i} className={c} />)}</colgroup>;
+// Recent-activity gets its own balance: the Type cell holds only a small pill, so the old
+// 28% left a big gap after it — tighten Type and spread the width across the real columns.
+const ACTIVITY_COLS = ["w-[10%]", "w-[24%]", "w-[18%]", "w-[18%]", "w-[16%]", "w-[14%]"] as const;
+// Static, fixed-length column sets — index keys are stable here.
+function ColGroup({ cols }: Readonly<{ cols: readonly string[] }>) {
+  return <colgroup>{cols.map((c, i) => <col key={i} className={c} />)}</colgroup>;
 }
+const ActivityColGroup = () => <ColGroup cols={ACTIVITY_COLS} />;
+const HomeColGroup = () => <ColGroup cols={HOME_COLS} />;
 
 // ── Expiring-soon table (home card, Design A: dense, amber) ──
 function ExpiringList({ rows, loading, limit }: Readonly<{ rows: NearExpiryRow[]; loading: boolean; limit?: number }>) {
@@ -160,13 +165,14 @@ function ExpiringList({ rows, loading, limit }: Readonly<{ rows: NearExpiryRow[]
 // `secondary` is the composed one-line detail (used by the full-history ActivityFeed, kept
 // identical); `detail`/`locationName`/`amount` are the same data split out for the Design-A
 // home table's columns. secondary === [detail, locationName, amount].filter(Boolean).join(" · ").
-interface ActivityItem { id: string; kind: "grn" | "transfer" | "adjustment" | "sale" | "reversal" | "return"; refId: string; docNumber: string; date: string; primary: string; secondary: string; detail: string; locationName: string; amount?: string }
+interface ActivityItem { id: string; kind: "grn" | "transfer" | "adjustment" | "opening" | "sale" | "reversal" | "return"; refId: string; docNumber: string; date: string; primary: string; secondary: string; detail: string; locationName: string; amount?: string }
 /** The detail a row opens: a stock doc (grn/transfer/adjustment) or an invoice stock event (sale/reversal/return). */
 export type ActivityRef = { kind: ActivityItem["kind"]; id: string };
 const ACT_META: Record<ActivityItem["kind"], { label: string; cls: string }> = {
   grn: { label: "Stock-in", cls: "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400" },
   transfer: { label: "Transfer", cls: "bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400" },
   adjustment: { label: "Adjust", cls: "bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400" },
+  opening: { label: "Opening", cls: "bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-400" },
   sale: { label: "Sale", cls: "bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-400" },
   reversal: { label: "Reversal", cls: "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400" },
   return: { label: "Return", cls: "bg-teal-100 text-teal-700 dark:bg-teal-900/30 dark:text-teal-400" },
@@ -177,6 +183,7 @@ function useActivity(actionConfig: ActionConfig, locationId: string, size: numbe
   const g = useQuery({ queryKey: ["stock-grns", locationId, size], queryFn: () => fetchGrns(actionConfig, { locationId: loc, page: 1, pageSize: size }), enabled });
   const t = useQuery({ queryKey: ["stock-transfers", locationId, size], queryFn: () => fetchTransfers(actionConfig, { locationId: loc, page: 1, pageSize: size }), enabled });
   const a = useQuery({ queryKey: ["stock-adjustments", locationId, size], queryFn: () => fetchAdjustments(actionConfig, { locationId: loc, page: 1, pageSize: size }), enabled });
+  const o = useQuery({ queryKey: ["stock-openings", locationId, size], queryFn: () => fetchOpenings(actionConfig, { locationId: loc, page: 1, pageSize: size }), enabled });
   const s = useQuery({ queryKey: ["stock-invoice-activity", locationId, size], queryFn: () => fetchInvoiceActivity(actionConfig, { locationId: loc, limit: size }), enabled });
   const items = useMemo<ActivityItem[]>(() => {
     const line = (n: number) => `${n} line${plural(n)}`;
@@ -188,8 +195,9 @@ function useActivity(actionConfig: ActionConfig, locationId: string, size: numbe
     });
     const merged: ActivityItem[] = [
       ...(g.data?.rows ?? []).map((r: GrnDoc) => mk({ id: r.id, refId: r.id, kind: "grn" as const, docNumber: r.docNumber, date: r.date, primary: r.party, detail: line(r.lineCount), locationName: r.locationName, amount: rupees(r.value) })),
-      ...(t.data?.rows ?? []).map((r: TransferDoc) => mk({ id: r.id, refId: r.id, kind: "transfer" as const, docNumber: r.docNumber, date: r.date, primary: r.route, detail: line(r.lineCount), locationName: "" })),
+      ...(t.data?.rows ?? []).map((r: TransferDoc) => mk({ id: r.id, refId: r.id, kind: "transfer" as const, docNumber: r.docNumber, date: r.date, primary: r.route, detail: line(r.lineCount), locationName: "", amount: rupees(r.value) })),
       ...(a.data?.rows ?? []).map((r: AdjustmentDoc) => mk({ id: r.id, refId: r.id, kind: "adjustment" as const, docNumber: r.docNumber, date: r.date, primary: REASON_LABEL[r.reason] ?? r.reason, detail: line(r.lineCount), locationName: r.locationName })),
+      ...(o.data?.rows ?? []).map((r: OpeningDoc) => mk({ id: r.id, refId: r.id, kind: "opening" as const, docNumber: r.docNumber, date: r.date, primary: "Opening stock", detail: line(r.lineCount), locationName: r.locationName, amount: rupees(r.value) })),
       ...(s.data ?? []).map((r: InvoiceActivityRow) => {
         const detail = r.kind === "sale" ? units(r.units) : r.kind === "return" ? `${units(r.units)} returned` : `${units(r.units)} credited`;
         const amount = r.kind === "sale" && r.value != null ? rupees(r.value) : undefined;
@@ -198,8 +206,8 @@ function useActivity(actionConfig: ActionConfig, locationId: string, size: numbe
     ];
     merged.sort((x, y) => y.date.localeCompare(x.date) || y.docNumber.localeCompare(x.docNumber));
     return merged;
-  }, [g.data, t.data, a.data, s.data]);
-  return { items, loading: g.isLoading || t.isLoading || a.isLoading || s.isLoading };
+  }, [g.data, t.data, a.data, o.data, s.data]);
+  return { items, loading: g.isLoading || t.isLoading || a.isLoading || o.isLoading || s.isLoading };
 }
 
 function ActivityFeed({ items, loading, onDetail, limit }: Readonly<{ items: ActivityItem[]; loading: boolean; onDetail: (d: ActivityRef) => void; limit?: number }>) {
@@ -231,7 +239,7 @@ function HomeActivityTable({ items, loading, onDetail, limit }: Readonly<{ items
   const show = limit ? items.slice(0, limit) : items;
   return (
     <table className="w-full table-fixed text-sm">
-      <HomeColGroup />
+      <ActivityColGroup />
       <thead>
         <tr className="border-b border-border bg-muted/40 text-[10px] uppercase tracking-wide text-muted-foreground">
           <th className="px-4 py-2 text-left font-semibold">Type</th>

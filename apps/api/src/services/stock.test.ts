@@ -176,6 +176,8 @@ describe("getBalancesForSkus", () => {
 });
 
 const grnLine = { productId: P1, packSizeLitres: 5, brand: "Fuchs", qtyUnits: 4, rate: 100 };
+// The lot `ensureLots` echoes back for `grnLine` (DB returns numerics as strings).
+const grnLotEcho = { id: "lot-grn", productId: P1, packSizeLitres: "5", brand: "Fuchs", batchNumber: null, expiryDate: null, rate: "100" };
 
 describe("postGrn", () => {
   it("rejects empty lines (422)", async () => {
@@ -186,13 +188,13 @@ describe("postGrn", () => {
     await expect(postGrn(makeSql(), "u", grnInput([{ ...grnLine, rate: 0 }]))).rejects.toMatchObject({ status: 422 });
   });
   it("numbers, totals, and posts the GRN batch", async () => {
-    const sql = makeSql({ "": [{ n: 1 }], create_grn: [] });
+    const sql = makeSql({ "": [{ n: 1 }], create_grn: [], ensure_lots: [grnLotEcho] });
     const res = await postGrn(sql, "u", grnInput([grnLine]));
     expect(res).toMatchObject({ grnNumber: "GRN-00001", totalValue: 400 });
     expect(calledTag(sql, "stock_movement")).toBe(true);
   });
   it("ensures a catalogue product_packs row for every stocked (product, pack)", async () => {
-    const sql = makeSql({ "": [{ n: 1 }], create_grn: [] });
+    const sql = makeSql({ "": [{ n: 1 }], create_grn: [], ensure_lots: [grnLotEcho] });
     await postGrn(sql, "u", grnInput([grnLine]));
     // Without this, a GRN can stock a pack the catalogue pickers can't offer →
     // "No batches" on Stock Adjustment even though the stock exists.
@@ -222,6 +224,31 @@ describe("postGrn", () => {
     const moves = sql.calls.filter((c) => c.tag === "stock_movement");
     expect(moves.some((c) => c.params.includes("lot-1"))).toBe(true); // batch+expiry matched
     expect(moves.some((c) => c.params.includes("lot-2"))).toBe(true); // null batch/expiry matched
+  });
+  it("matches a line whose computed rate carries >4 decimals to its 4dp-stored lot (phantom-stock fix)", async () => {
+    // The rate column is numeric(_,4): an imported amount÷qty like 751.23263 is
+    // stored and echoed back as 751.2326. The identity key must round BOTH sides to
+    // 4dp — else the lookup misses and the old `.get(key)!` silently yielded undefined,
+    // writing a batch-less movement + qty-0 lot while the balance still moved.
+    const sql = makeSql({
+      "": [{ n: 1 }], create_grn: [],
+      ensure_lots: [
+        { id: "lot-x", productId: P1, packSizeLitres: "3", brand: "Fuchs", batchNumber: "BX", expiryDate: null, rate: "751.2326" },
+      ],
+    });
+    const res = await postGrn(sql, "u", {
+      locationId: LOC, supplierName: "ACME", supplierInvoiceNo: null, supplierInvoiceDate: null,
+      receivedDate: "2026-12-02", reference: null, note: null, lines: [
+        { productId: P1, packSizeLitres: 3, brand: "Fuchs", qtyUnits: 120, rate: 751.23263, batchNumber: "BX" },
+      ],
+    });
+    expect(res.grnNumber).toBe("GRN-00001");
+    // Movement is linked to the real lot (not a null batch), and the qty increment
+    // targets that lot — the two writes that were broken by the phantom-stock bug.
+    const moves = sql.calls.filter((c) => c.tag === "stock_movement");
+    expect(moves.some((c) => c.params.includes("lot-x"))).toBe(true);
+    const lotBal = sql.calls.filter((c) => c.tag === "stock_lot_balance");
+    expect(lotBal.some((c) => c.params.includes("lot-x"))).toBe(true);
   });
   function grnInput(lines: (typeof grnLine)[]) {
     return { locationId: LOC, supplierName: "ACME", supplierInvoiceNo: null, supplierInvoiceDate: null, receivedDate: null, reference: null, note: null, lines };
@@ -347,7 +374,10 @@ describe("postOpening", () => {
     await expect(postOpening(makeSql(), "u", { locationId: LOC, openingDate: null, lines: [{ productId: P1, packSizeLitres: 5, brand: null, qtyUnits: 10, rate: 0 }] })).rejects.toMatchObject({ status: 422 });
   });
   it("posts one opening movement + balance per positive line", async () => {
-    const sql = makeSql();
+    const sql = makeSql({ ensure_lots: [
+      { id: "lot-o1", productId: P1, packSizeLitres: "5", brand: "Fuchs", batchNumber: null, expiryDate: null, rate: "90" },
+      { id: "lot-o2", productId: "p2", packSizeLitres: "1", brand: "Fuchs", batchNumber: null, expiryDate: null, rate: "40" },
+    ] });
     const res = await postOpening(sql, "u", { locationId: LOC, openingDate: "2026-04-01", lines: [
       { productId: P1, packSizeLitres: 5, brand: "Fuchs", qtyUnits: 10, rate: 90 },
       { productId: "p2", packSizeLitres: 1, brand: "Fuchs", qtyUnits: 5, rate: 40 },
@@ -608,7 +638,9 @@ describe("lookupProductStock", () => {
 
 describe("postOpening (session branches)", () => {
   it("carries batch/expiry/location onto the opening item and skips zero-qty lines", async () => {
-    const sql = makeSql();
+    const sql = makeSql({ ensure_lots: [
+      { id: "lot-o3", productId: P1, packSizeLitres: "5", brand: "Fuchs", batchNumber: "B1", expiryDate: new Date("2027-01-01T00:00:00Z"), rate: "120" },
+    ] });
     const res = await postOpening(sql, "u", {
       locationId: LOC, openingDate: null, lines: [
         { productId: P1, packSizeLitres: 5, brand: "Fuchs", qtyUnits: 10, rate: 120, batchNumber: "B1", expiryDate: "2027-01-01", rackNo: "R1", shelfNo: "S1", binNo: "BN1" },

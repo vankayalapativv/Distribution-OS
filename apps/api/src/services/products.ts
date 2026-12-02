@@ -1,5 +1,6 @@
 import { ApiError } from "../lib/errors";
 import type { SqlClient } from "../lib/db";
+import { isUniqueViolation } from "../lib/pg-errors";
 import { buildSearchConds, resolvePage, resolveSort } from "../lib/pagination";
 import { ensureBrand } from "./brands";
 import { packWriteArrays, parsePacks } from "./product-packs";
@@ -227,6 +228,34 @@ export function validateHsn(raw: string): string {
   return hsn;
 }
 
+/** Guard against orphaning stock on edit: throw 409 if any pack that still has
+ *  on-hand stock (a lot or a balance with qty > 0) is NOT in the submitted
+ *  `sizes` — i.e. the edit is trying to drop a stocked pack. */
+async function assertNoStockedPackRemoved(sql: SqlClient, id: string, sizes: number[]) {
+  const keep = new Set(sizes.map((s) => Number(s)));
+  const stocked = await sql`
+    /* product_packs_with_stock */
+    select distinct pack_size_litres as "packSize"
+    from stock_lots where product_id = ${id}::uuid and qty_units > 0
+    union
+    select distinct pack_size_litres
+    from stock_balances where product_id = ${id}::uuid and qty_units > 0
+  `;
+  const orphaned = stocked
+    .map((r) => Number((r as Row).packSize))
+    .filter((p) => Number.isFinite(p) && !keep.has(p))
+    .sort((a, b) => a - b);
+  if (orphaned.length > 0) {
+    const labels = orphaned.map((p) => `${p} L`).join(", ");
+    const many = orphaned.length > 1;
+    throw new ApiError(
+      "CONFLICT",
+      `Cannot remove pack size${many ? "s" : ""} ${labels} — ${many ? "they still have" : "it still has"} stock on hand. Move or adjust the stock to zero first.`,
+      409,
+    );
+  }
+}
+
 /** Re-read a full product (name + segments + packs) by id. */
 async function selectProductById(sql: SqlClient, id: string) {
   const rows = (await sql.query(
@@ -245,6 +274,24 @@ export function normalizeProductName(name: string): string {
   return name.replaceAll("\u00A0", " ").replaceAll(/\s+/g, " ").trim();
 }
 
+/** The case-insensitive product-name unique index (migration 0019). Caught on
+ *  write so a concurrent insert \u2014 or any pre-check gap \u2014 returns a clean 409
+ *  instead of a raw 500. */
+const PRODUCT_NAME_UNIQUE = "products_name_ci_unique";
+
+/** Run a product INSERT, mapping a name-uniqueness violation to a 409 so the
+ *  DB index (the real guarantee) and the app speak the same error. */
+async function insertProductCte<T>(sql: SqlClient, productName: string, run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (err) {
+    if (isUniqueViolation(err, PRODUCT_NAME_UNIQUE)) {
+      throw new ApiError("DUPLICATE", `Product "${productName}" already exists.`, 409);
+    }
+    throw err;
+  }
+}
+
 export async function createProduct(
   sql: SqlClient,
   context: ProductContext,
@@ -260,9 +307,12 @@ export async function createProduct(
   const { sizes } = resolvePackArrays(unit, input.packs);
   const hsnCode = validateHsn(input.hsnCode);
 
+  // Name uniqueness is CASE-INSENSITIVE (per enterprise): "Titan UTTO GL-4" and
+  // "Titan Utto GL-4" are the same product. A case-only duplicate used to slip
+  // past the case-sensitive check and split a product's stock across two masters.
   const [existing] = await sql`
     select id from products
-    where product_name = ${productName}
+    where lower(product_name) = lower(${productName})
     limit 1
   `;
   if (existing) {
@@ -270,7 +320,7 @@ export async function createProduct(
   }
 
   // Insert product + segments + pack sizes atomically.
-  const [product] = await sql`
+  const [product] = await insertProductCte(sql, productName, async () => sql`
     /* create_product */
     with new_product as (
       insert into products (product_name, brand, hsn_code, unit, status)
@@ -286,7 +336,7 @@ export async function createProduct(
       select np.id, s from new_product np, unnest(${sizes}::numeric[]) as s
     )
     select id from new_product
-  `;
+  `);
 
   const created = await selectProductById(sql, str(product.id));
   return created ?? mapProductRow({ ...product, productName, segments, status: "active" });
@@ -339,30 +389,34 @@ export async function bulkCreateProducts(
     try {
       const name = normalizeProductName(typeof rec.productName === "string" ? rec.productName : "");
       if (!name) throw new ApiError("INVALID_FIELD", "Product name is required.", 422);
-      if (seen.has(name)) throw new ApiError("DUPLICATE", `"${name}" is repeated in the file.`, 409);
+      // Case-insensitive (matches the DB unique index): "FOO" and "Foo" in the
+      // same file are the same product.
+      if (seen.has(name.toLowerCase())) throw new ApiError("DUPLICATE", `"${name}" is repeated in the file.`, 409);
       const brand = typeof rec.brand === "string" ? rec.brand.trim() : "";
       if (!brand) throw new ApiError("INVALID_FIELD", "Brand is required.", 422);
       const segments = validateSegments(rec.segments);
       const unit = normaliseUnit(rec.unit);
       const { sizes } = resolvePackArrays(unit, rec.packs);
       const hsn = validateHsn(typeof rec.hsnCode === "string" ? rec.hsnCode : "");
-      seen.add(name);
+      seen.add(name.toLowerCase());
       valids.push({ row, id: crypto.randomUUID(), name, brand, hsn, unit, segments, sizes });
     } catch (err) {
       errors.push({ row, message: err instanceof ApiError ? err.message : "Invalid row." });
     }
   });
 
-  // Names already in the catalogue become errors; the other valid rows still insert.
+  // Names already in the catalogue become errors; the other valid rows still
+  // insert. Matched CASE-INSENSITIVELY so an upload can't create a case-variant
+  // of an existing product (which would split its stock across two masters).
   if (valids.length > 0) {
-    const names = valids.map((v) => v.name);
+    const lowerNames = valids.map((v) => v.name.toLowerCase());
     const existingRows = await sql`
       /* bulk_products_existing_names */
-      select product_name from products where product_name = any(${names}::text[])
+      select lower(product_name) as lname from products where lower(product_name) = any(${lowerNames}::text[])
     `;
-    const taken = new Set(existingRows.map((r) => str(r.product_name)));
+    const taken = new Set(existingRows.map((r) => str(r.lname)));
     for (let i = valids.length - 1; i >= 0; i--) {
-      if (taken.has(valids[i].name)) {
+      if (taken.has(valids[i].name.toLowerCase())) {
         errors.push({ row: valids[i].row, message: `"${valids[i].name}" already exists in the catalogue.` });
         valids.splice(i, 1);
       }
@@ -392,7 +446,7 @@ export async function bulkCreateProducts(
     }
   }
 
-  await sql.transaction([
+  await insertProductCte(sql, "in this upload", async () => sql.transaction([
     sql`/* bulk_upsert_brands */
       insert into brands (category, name)
       select 'oils', b from unnest(${distinctBrands}::text[]) as b
@@ -409,7 +463,7 @@ export async function bulkCreateProducts(
       insert into product_packs (product_id, pack_size_litres)
       select pid, s
       from unnest(${packPid}::uuid[], ${packSize}::numeric[]) as t(pid, s)`,
-  ]);
+  ]));
 
   return { created: valids.length, errors };
 }
@@ -436,16 +490,26 @@ export async function updateProduct(
   }
   const [dup] = await sql`
     select id from products
-    where product_name = ${productName} and id <> ${id}::uuid
+    where lower(product_name) = lower(${productName}) and id <> ${id}::uuid
     limit 1
   `;
   if (dup) {
     throw new ApiError("DUPLICATE", `Product "${productName}" already exists.`, 409);
   }
 
+  // Removing a pack that still holds stock would ORPHAN those lots — they'd stay
+  // in stock_lots/stock_balances but vanish from the catalogue pickers (built
+  // from product_packs), i.e. the "No batches" bug. Block it: a stocked pack can
+  // only be dropped after its stock is moved/adjusted to zero. This runs for
+  // EVERY unit (not only litres): switching a stocked litres product to
+  // "quantity" resolves `sizes` to [] and would drop all its packs, so the check
+  // must catch that too. A genuine quantity product holds no litres stock, so
+  // the lookup returns nothing and the check is a harmless no-op for it.
+  await assertNoStockedPackRemoved(sql, id, sizes);
+
   // One transaction: a mid-sequence failure must not leave the product with its
   // segments/packs deleted but not re-inserted (createProduct uses a single CTE).
-  await sql.transaction([
+  await insertProductCte(sql, productName, async () => sql.transaction([
     sql`update products set product_name = ${productName}, brand = ${brand}, hsn_code = ${hsnCode}, unit = ${unit} where id = ${id}::uuid`,
     sql`delete from product_segments where product_id = ${id}::uuid`,
     sql`
@@ -458,7 +522,7 @@ export async function updateProduct(
       select ${id}::uuid, s
       from unnest(${sizes}::numeric[]) as t(s)
     `,
-  ]);
+  ]));
 
   const updated = await selectProductById(sql, id);
   if (!updated) throw new ApiError("NOT_FOUND", "Product not found.", 404);

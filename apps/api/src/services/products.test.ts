@@ -94,6 +94,20 @@ describe("createProduct", () => {
     await expect(createProduct(sql, CTX, baseInput())).rejects.toMatchObject({ status: 409 });
   });
 
+  it("checks the duplicate name case-insensitively", async () => {
+    const sql = makeSql({ upsert_brand: [], "": [], create_product: [{ id: "p1" }], select_product_by_id: [PRODUCT_ROW] });
+    await createProduct(sql, CTX, baseInput());
+    expect(sql.calls.some((c) => /lower\(product_name\)\s*=\s*lower\(/.test(c.text))).toBe(true);
+  });
+
+  it("maps a DB name-uniqueness violation to a 409 (race / backstop)", async () => {
+    const sql = makeSql({
+      upsert_brand: [], "": [],
+      create_product: () => { throw { code: "23505", constraint: "products_name_ci_unique" }; },
+    });
+    await expect(createProduct(sql, CTX, baseInput())).rejects.toMatchObject({ status: 409 });
+  });
+
   it("inserts the product + segments + packs and returns it", async () => {
     const sql = makeSql({ upsert_brand: [], "": [], create_product: [{ id: "p1" }], select_product_by_id: [PRODUCT_ROW] });
     const res = await createProduct(sql, CTX, baseInput());
@@ -126,6 +140,25 @@ describe("updateProduct", () => {
     const res = await updateProduct(sql, CTX, "p1", baseInput());
     expect(res).toMatchObject({ id: "p1" });
     expect(calledTag(sql, "upsert_brand")).toBe(true);
+  });
+
+  it("blocks removing a pack that still has stock (409)", async () => {
+    // baseInput keeps only pack 5; a 20 L pack still holding stock would be orphaned.
+    const sql = existsSql({ product_packs_with_stock: [{ packSize: "20" }] });
+    await expect(updateProduct(sql, CTX, "p1", baseInput())).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("allows the edit when the stocked pack is kept", async () => {
+    const sql = existsSql({ product_packs_with_stock: [{ packSize: "5" }] });
+    const res = await updateProduct(sql, CTX, "p1", baseInput());
+    expect(res).toMatchObject({ id: "p1" });
+  });
+
+  it("blocks switching a stocked product to quantity unit (409)", async () => {
+    // quantity → sizes:[] drops every pack; the 5 L pack still has stock, so the
+    // guard must fire even though the incoming unit is no longer litres.
+    const sql = existsSql({ product_packs_with_stock: [{ packSize: "5" }] });
+    await expect(updateProduct(sql, CTX, "p1", { ...baseInput(), unit: "quantity", packs: [] })).rejects.toMatchObject({ status: 409 });
   });
 
   it("rejects a blank name (422)", async () => {
@@ -209,14 +242,21 @@ describe("bulkCreateProducts", () => {
   });
 
   it("flags catalogue duplicates and still inserts the rest", async () => {
-    const sql = makeSql({ bulk_products_existing_names: [{ product_name: "Existing Oil" }] });
+    const sql = makeSql({ bulk_products_existing_names: [{ lname: "existing oil" }] });
     const res = await bulkCreateProducts(sql, CTX, [litres("Existing Oil"), litres("Brand New")]);
     expect(res.created).toBe(1);
     expect(res.errors).toEqual([{ row: 1, message: '"Existing Oil" already exists in the catalogue.' }]);
   });
 
+  it("treats a case-variant repeat within the file as a duplicate", async () => {
+    const sql = makeSql({ bulk_products_existing_names: [] });
+    const res = await bulkCreateProducts(sql, CTX, [litres("Foo Oil"), litres("foo oil")]);
+    expect(res.created).toBe(1);
+    expect(res.errors).toEqual([{ row: 2, message: '"foo oil" is repeated in the file.' }]);
+  });
+
   it("returns created:0 and runs no insert when every row is a catalogue duplicate", async () => {
-    const sql = makeSql({ bulk_products_existing_names: [{ product_name: "Existing Oil" }] });
+    const sql = makeSql({ bulk_products_existing_names: [{ lname: "existing oil" }] });
     const res = await bulkCreateProducts(sql, CTX, [litres("Existing Oil")]);
     expect(res).toEqual({ created: 0, errors: [{ row: 1, message: '"Existing Oil" already exists in the catalogue.' }] });
     expect(calledTag(sql, "bulk_insert_products")).toBe(false);

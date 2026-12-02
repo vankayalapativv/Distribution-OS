@@ -68,6 +68,29 @@ async function ensureLots(
   const distinct = new Map<string, LotLine>();
   for (const l of lines) if (!distinct.has(lotIdentityKey(l))) distinct.set(lotIdentityKey(l), l);
   const lots = [...distinct.values()];
+  // Every stocked (product, pack) MUST exist as a catalogue pack. The Stock
+  // pickers (adjust / transfer) are built from `product_packs`, so a lot whose
+  // pack has no product_packs row is unreachable there ("No batches"). This is
+  // the single inward chokepoint (GRN / opening / transfer-in / +adjustment), so
+  // guaranteeing the pack here fixes it for every path at once.
+  const packKeys = new Set<string>();
+  const packPids: string[] = [];
+  const packSizes: number[] = [];
+  for (const l of lots) {
+    const k = `${l.productId}|${num(l.packSizeLitres)}`;
+    if (packKeys.has(k)) continue;
+    packKeys.add(k);
+    packPids.push(l.productId);
+    packSizes.push(l.packSizeLitres);
+  }
+  if (packPids.length > 0) {
+    await sql`
+      /* ensure_catalogue_packs */
+      insert into product_packs (product_id, pack_size_litres)
+      select pid, pk from unnest(${packPids}::uuid[], ${packSizes}::numeric[]) as t(pid, pk)
+      on conflict (product_id, pack_size_litres) do nothing
+    `;
+  }
   // Neon's HTTP driver has no bulk-insert helper, so zip parallel typed arrays
   // through unnest() — one parameterized round-trip, NULL-safe per element.
   const ids = lots.map(() => crypto.randomUUID());

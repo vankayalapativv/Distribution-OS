@@ -191,6 +191,13 @@ describe("postGrn", () => {
     expect(res).toMatchObject({ grnNumber: "GRN-00001", totalValue: 400 });
     expect(calledTag(sql, "stock_movement")).toBe(true);
   });
+  it("ensures a catalogue product_packs row for every stocked (product, pack)", async () => {
+    const sql = makeSql({ "": [{ n: 1 }], create_grn: [] });
+    await postGrn(sql, "u", grnInput([grnLine]));
+    // Without this, a GRN can stock a pack the catalogue pickers can't offer →
+    // "No batches" on Stock Adjustment even though the stock exists.
+    expect(calledTag(sql, "ensure_catalogue_packs")).toBe(true);
+  });
   it("links each line to its lot (batch_id on the movement) via the identity map", async () => {
     const sql = makeSql({
       "": [{ n: 1 }], create_grn: [],

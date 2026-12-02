@@ -732,17 +732,24 @@ export async function getTransfer(sql: SqlClient, id: string) {
   `;
   if (!h) throw new ApiError("NOT_FOUND", "Transfer not found.", 404);
   const lines = await sql`
-    select p.product_name as "productName", ti.pack_size_litres as "packSizeLitres", p.unit, ti.brand, ti.qty_units as "qtyUnits"
-    from stock_transfer_items ti join products p on p.id = ti.product_id
+    select p.product_name as "productName", ti.pack_size_litres as "packSizeLitres", p.unit, ti.brand, ti.qty_units as "qtyUnits",
+           sl.rate, (ti.qty_units * coalesce(sl.rate, 0)) as "amount",
+           sl.batch_number as "batchNumber", sl.expiry_date as "expiryDate"
+    from stock_transfer_items ti
+    join products p on p.id = ti.product_id
+    left join stock_lots sl on sl.id = ti.from_batch_id
     where ti.transfer_id = ${id}::uuid order by p.product_name
   `;
+  const mapped = lines.map((r) => ({
+    productName: str(r.productName), packSizeLitres: num(r.packSizeLitres), unit: stockUnit(r.unit), brand: r.brand == null ? null : str(r.brand),
+    qtyUnits: num(r.qtyUnits), rate: r.rate == null ? null : num(r.rate), amount: r.amount == null ? null : num(r.amount),
+    batchNumber: r.batchNumber == null ? null : str(r.batchNumber), expiryDate: r.expiryDate == null ? null : str(r.expiryDate),
+  }));
   return {
     id: str(h.id), docNumber: str(h.docNumber), date: str(h.date), status: str(h.status),
     fromName: str(h.fromName), toName: str(h.toName), note: h.note == null ? null : str(h.note),
-    lines: lines.map((r) => ({
-      productName: str(r.productName), packSizeLitres: num(r.packSizeLitres), unit: stockUnit(r.unit), brand: r.brand == null ? null : str(r.brand),
-      qtyUnits: num(r.qtyUnits),
-    })),
+    totalValue: round2(mapped.reduce((s, l) => s + (l.amount ?? 0), 0)),
+    lines: mapped,
   };
 }
 

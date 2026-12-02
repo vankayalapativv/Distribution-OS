@@ -176,8 +176,11 @@ export interface GrnDetailLine {
   batchNumber: string | null; expiryDate: string | null; rackNo: string | null; shelfNo: string | null; binNo: string | null;
 }
 export interface GrnDetail { id: string; docNumber: string; date: string; supplierName: string; supplierInvoiceNo: string | null; locationName: string; totalValue: number; status: string; note: string | null; lines: GrnDetailLine[] }
-export interface TransferDetailLine { productName: string; packSizeLitres: number; unit: StockUnit; brand: string | null; qtyUnits: number }
-export interface TransferDetail { id: string; docNumber: string; date: string; status: string; fromName: string; toName: string; note: string | null; lines: TransferDetailLine[] }
+export interface TransferDetailLine {
+  productName: string; packSizeLitres: number; unit: StockUnit; brand: string | null; qtyUnits: number;
+  rate: number | null; amount: number | null; batchNumber: string | null; expiryDate: string | null;
+}
+export interface TransferDetail { id: string; docNumber: string; date: string; status: string; fromName: string; toName: string; note: string | null; totalValue: number; lines: TransferDetailLine[] }
 export interface AdjustmentDetailLine { productName: string; packSizeLitres: number; unit: StockUnit; brand: string | null; deltaUnits: number }
 export interface AdjustmentDetail { id: string; docNumber: string; date: string; reason: string; locationName: string; note: string | null; lines: AdjustmentDetailLine[] }
 export interface OpeningDetailLine {

@@ -64,8 +64,14 @@ function LinesShell({ head, children, cols }: Readonly<{ head: ReactNode; childr
 /** Product + single-value tables (transfer / adjustment): value column hugs the product. */
 const MOVE_COLS = ["w-[42%]", "w-[58%]"] as const;
 
-/** A priced stock line (Stock-in / Opening share the same shape). */
-type PricedLine = GrnDetail["lines"][number];
+/** A priced stock line — Stock-in / Opening / Transfer share this shape (rack/shelf/bin
+ *  are optional: GRN & Opening carry them, Transfer does not). */
+interface PricedLine {
+  productName: string; packSizeLitres: number; brand: string | null;
+  qtyUnits: number; rate: number | null; amount: number | null;
+  batchNumber: string | null; expiryDate: string | null;
+  rackNo?: string | null; shelfNo?: string | null; binNo?: string | null;
+}
 /** Column widths: Product wide, Qty hugging it (left), Rate/Amount right. */
 const PRICED_COLS = ["w-[36%]", "w-[12%]", "w-[24%]", "w-[28%]"] as const;
 
@@ -82,11 +88,11 @@ function pricedSub(l: PricedLine): string {
 /** Shared lines table for priced docs — batch inline, capped-height scroll, sticky header.
  *  Row key carries the array index: two parcels of one batch at different rates are
  *  distinct lots (rate is part of lot identity), so product+pack+qty+batch is not unique. */
-function PricedLinesTable({ lines }: Readonly<{ lines: readonly PricedLine[] }>) {
+function PricedLinesTable({ lines, qtyLabel = "Qty" }: Readonly<{ lines: readonly PricedLine[]; qtyLabel?: string }>) {
   return (
     <LinesShell cols={PRICED_COLS} head={<>
       <th className="px-3 py-2 text-left font-medium">Product</th>
-      <th className="px-3 py-2 text-left font-medium">Qty</th>
+      <th className="px-3 py-2 text-left font-medium">{qtyLabel}</th>
       <th className="px-3 py-2 text-right font-medium">Rate ₹</th>
       <th className="px-3 py-2 text-right font-medium">Amount ₹</th>
     </>}>
@@ -139,19 +145,10 @@ function TransferBody({ d }: Readonly<{ d: TransferDetail }>) {
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
         <Meta label="Route">{d.fromName} → {d.toName}</Meta>
         <Meta label="Status"><StatusPill status={d.status} /></Meta>
+        <Meta label="Transfer value"><span className="font-mono">{rupees(d.totalValue)}</span></Meta>
         {d.note ? <Meta label="Note">{d.note}</Meta> : null}
       </div>
-      <LinesShell cols={MOVE_COLS} head={<>
-        <th className="px-3 py-2 text-left font-medium">Product</th>
-        <th className="px-3 py-2 text-left font-medium">Qty moved</th>
-      </>}>
-        {d.lines.map((l, i) => (
-          <tr key={`${l.productName}-${l.packSizeLitres}-${l.qtyUnits}-${i}`} className="border-b border-border/60 last:border-0">
-            <ProductCell name={l.productName} pack={l.packSizeLitres} brand={l.brand} />
-            <td className="px-3 py-2 text-left align-top font-mono">{l.qtyUnits}</td>
-          </tr>
-        ))}
-      </LinesShell>
+      <PricedLinesTable lines={d.lines} qtyLabel="Qty moved" />
     </>
   );
 }

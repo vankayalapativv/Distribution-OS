@@ -363,6 +363,11 @@ interface ValidBulkItem {
   sizes: number[];
 }
 
+/** Max products accepted in one bulk-import upload. Mirrored client-side as
+ *  `MAX_IMPORT_PRODUCTS` (apps/web/src/features/products/products-import.ts) for a
+ *  pre-send check — keep the two in sync. This server value is authoritative. */
+export const MAX_BULK_PRODUCTS = 500;
+
 /**
  * Bulk-create products from an array of product inputs (the Products Excel
  * upload). Each row is validated independently; a row that fails validation, is
@@ -378,6 +383,17 @@ export async function bulkCreateProducts(
   const list = Array.isArray(items) ? items : [];
   if (list.length === 0) {
     throw new ApiError("INVALID_FIELD", "Add at least one product row.", 422);
+  }
+  // Cap one upload: the inserts are set-based (bounded round-trips), but an
+  // unbounded list still builds very large unnest() param arrays in a single
+  // statement. Keep each batch well inside Neon/Workers limits; split larger
+  // catalogues across uploads.
+  if (list.length > MAX_BULK_PRODUCTS) {
+    throw new ApiError(
+      "INVALID_FIELD",
+      `Too many rows — import at most ${MAX_BULK_PRODUCTS} products per file. Split the rest into another upload.`,
+      422,
+    );
   }
 
   const errors: BulkProductError[] = [];

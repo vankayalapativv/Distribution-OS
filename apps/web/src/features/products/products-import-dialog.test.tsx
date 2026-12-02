@@ -71,6 +71,11 @@ describe("ProductsImportDialog", () => {
     expect(base.confirm).toHaveBeenCalled();
   });
 
+  it("disables Import once an import has completed (done set), to block a redundant re-submit", () => {
+    show({ fileName: "f.xlsx", rows: [{}], ready: [{}], done: "Imported 1 product." });
+    expect(screen.getByRole("button", { name: /Import 1 product$/ })).toBeDisabled();
+  });
+
   it("shows the importing state (busy) with controls disabled", () => {
     show({ busy: true, rows: [{}], ready: [{}] });
     expect(screen.getByText("Importing…")).toBeInTheDocument();

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   ALLOWED_SEGMENTS,
   bulkCreateProducts,
+  MAX_BULK_PRODUCTS,
   createProduct,
   deleteProduct,
   listManagedProducts,
@@ -213,6 +214,20 @@ describe("bulkCreateProducts", () => {
   it("rejects an empty or non-array payload", async () => {
     await expect(bulkCreateProducts(makeSql(), CTX, [])).rejects.toMatchObject({ status: 422 });
     await expect(bulkCreateProducts(makeSql(), CTX, "nope")).rejects.toMatchObject({ status: 422 });
+  });
+
+  it("rejects an over-cap batch (> MAX_BULK_PRODUCTS) before touching the DB", async () => {
+    const sql = makeSql({ bulk_products_existing_names: [] });
+    const tooMany = Array.from({ length: MAX_BULK_PRODUCTS + 1 }, (_, i) => litres(`Oil ${i}`));
+    await expect(bulkCreateProducts(sql, CTX, tooMany)).rejects.toMatchObject({ status: 422 });
+    expect(calledTag(sql, "bulk_insert_products")).toBe(false);
+  });
+
+  it("accepts a batch exactly at the cap", async () => {
+    const sql = makeSql({ bulk_products_existing_names: [] });
+    const atCap = Array.from({ length: MAX_BULK_PRODUCTS }, (_, i) => litres(`Oil ${i}`));
+    const res = await bulkCreateProducts(sql, CTX, atCap);
+    expect(res.created).toBe(MAX_BULK_PRODUCTS);
   });
 
   it("inserts valid rows (litres + quantity) in one batch", async () => {

@@ -46,7 +46,7 @@ export function ProductsImportDialog({
         </DialogBody>
         <DialogFooter>
           <Button variant="outline" onClick={s.close} disabled={s.busy}>Close</Button>
-          <Button onClick={s.confirm} disabled={s.busy || s.ready.length === 0}>{s.busy ? "Importing…" : `Import ${s.ready.length} product${s.ready.length === 1 ? "" : "s"}`}</Button>
+          <Button onClick={s.confirm} disabled={s.busy || s.ready.length === 0 || !!s.done}>{s.busy ? "Importing…" : `Import ${s.ready.length} product${s.ready.length === 1 ? "" : "s"}`}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

@@ -58,6 +58,69 @@ describe("parseProductsRows", () => {
     expect(parseProductsRows([row({ Unit: "" })])[0].product.unit).toBe("litres");
   });
 
+  it("de-duplicates repeated pack sizes within one product (matches server dedup)", () => {
+    const out = parseProductsRows([row({ "Pack Size (L)": "5" }), row({ "Pack Size (L)": "5" }), row({ "Pack Size (L)": "1" })]);
+    expect(out).toHaveLength(1);
+    expect(out[0].product.packs).toEqual([{ packSize: 5 }, { packSize: 1 }]);
+    expect(out[0].error).toBeNull();
+  });
+
+  it("flags a same-name-different-brand second row as a conflict (name is unique catalogue-wide)", () => {
+    const out = parseProductsRows([
+      row({ "Product Name": "Clash Oil", Brand: "Arzol" }),
+      row({ "Product Name": "Clash Oil", Brand: "Fuchs" }),
+    ]);
+    expect(out).toHaveLength(2);
+    expect(out[0].error).toBeNull();                 // first keeps the name
+    expect(out[0].product.brand).toBe("Arzol");
+    expect(out[1].error).toMatch(/already used by another row/i); // second flagged up front
+    expect(out[1].product.brand).toBe("Fuchs");
+  });
+
+  it("matches the name conflict case-insensitively", () => {
+    const out = parseProductsRows([
+      row({ "Product Name": "Clash Oil", Brand: "Arzol" }),
+      row({ "Product Name": "CLASH OIL", Brand: "Fuchs" }),
+    ]);
+    expect(out[0].error).toBeNull();
+    expect(out[1].error).toMatch(/already used by another row/i);
+  });
+
+  it("flags a product whose rows disagree on Unit (first row fixes the unit)", () => {
+    const out = parseProductsRows([
+      row({ "Product Name": "Mixed Unit", Unit: "litres", "Pack Size (L)": "5" }),
+      row({ "Product Name": "Mixed Unit", Unit: "quantity", "Pack Size (L)": "" }),
+    ]);
+    expect(out).toHaveLength(1);
+    expect(out[0].product.unit).toBe("litres");       // first row wins
+    expect(out[0].error).toMatch(/disagree on Unit/i);
+  });
+
+  it("flags the reverse unit disagreement (quantity first) and drops the stray litres pack", () => {
+    // Quantity-first locks unit to quantity, so the later litres row's pack is
+    // excluded (packs stays []); the unit-disagreement error must win over the
+    // "Add at least one pack size" that would otherwise fire.
+    const out = parseProductsRows([
+      row({ "Product Name": "Rev Unit", Unit: "quantity", "Pack Size (L)": "" }),
+      row({ "Product Name": "Rev Unit", Unit: "litres", "Pack Size (L)": "5" }),
+    ]);
+    expect(out).toHaveLength(1);
+    expect(out[0].product.unit).toBe("quantity");     // first row wins
+    expect(out[0].product.packs).toEqual([]);          // stray litres pack dropped
+    expect(out[0].error).toMatch(/disagree on Unit/i); // root cause, not the pack error
+  });
+
+  it("does not let an INVALID first row block a valid same-name row (mirrors server precedence)", () => {
+    // First row fails field validation (bad HSN) → never sent, never claims the
+    // name; the second (valid) row must stay importable, not be flagged a dup.
+    const out = parseProductsRows([
+      row({ "Product Name": "Edge Oil", Brand: "Arzol", HSN: "123" }),
+      row({ "Product Name": "Edge Oil", Brand: "Fuchs" }),
+    ]);
+    expect(out[0].error).toBe("HSN must be exactly 8 digits.");
+    expect(out[1].error).toBeNull();
+  });
+
   it("tolerates a row missing every column but the name (all cells default)", () => {
     const out = parseProductsRows([{ "Product Name": "Lonely Product" }]);
     expect(out[0].product).toMatchObject({ brand: "", hsnCode: "", unit: "litres", segments: [], packs: [] });

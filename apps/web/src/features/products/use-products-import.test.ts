@@ -11,7 +11,7 @@ vi.mock("@/lib/api-client", () => ({
 const readSheetRows = vi.fn();
 vi.mock("@/lib/xlsx-io", () => ({ readSheetRows: (...a: unknown[]) => readSheetRows(...a) }));
 const parseProductsRows = vi.fn();
-vi.mock("./products-import", () => ({ parseProductsRows: (...a: unknown[]) => parseProductsRows(...a) }));
+vi.mock("./products-import", () => ({ parseProductsRows: (...a: unknown[]) => parseProductsRows(...a), MAX_IMPORT_PRODUCTS: 500 }));
 
 import { useProductsImport } from "./use-products-import";
 
@@ -57,25 +57,85 @@ describe("useProductsImport", () => {
     const { result } = await withRows();
     await act(async () => { await result.current.confirm(); });
     expect(apiRequest).toHaveBeenCalledWith(cfg, "POST", "/products/bulk", { products: [expect.any(Object), expect.any(Object)] });
-    expect(result.current.done).toBe("Imported 1 product. 2 rows skipped."); // plural "rows"
+    // 3 skipped = 1 client-error row (never sent) + 2 server-rejected rows.
+    expect(result.current.done).toBe("Imported 1 product. 3 rows skipped.");
     // server errors map onto the ready rows by 1-based index
     expect(result.current.ready[0].serverError).toBe("first");
     expect(result.current.ready[1].serverError).toBe("dup name");
     await waitFor(() => expect(invalidateQueries).toHaveBeenCalledTimes(2));
   });
 
-  it("uses singular 'row' for a single skipped row", async () => {
-    apiRequest.mockResolvedValue({ created: 3, errors: [{ row: 1, message: "x" }] });
+  it("counts client-validation-error rows (never sent) in the skipped total", async () => {
+    // Fixture: 2 ready rows + 1 client-error row; server rejects nothing.
+    apiRequest.mockResolvedValue({ created: 2, errors: [] });
     const { result } = await withRows();
     await act(async () => { await result.current.confirm(); });
-    expect(result.current.done).toBe("Imported 3 products. 1 row skipped.");
+    expect(result.current.done).toBe("Imported 2 products. 1 row skipped."); // the client-error row counts
+  });
+
+  it("uses singular 'row' for a single skipped row", async () => {
+    // 2 clean rows, server rejects one → exactly 1 skipped (no client-error rows).
+    parseProductsRows.mockReturnValue([{ product: prod(), error: null }, { product: prod({ productName: "Q" }), error: null }]);
+    readSheetRows.mockResolvedValue([{ "Product Name": "P" }]);
+    apiRequest.mockResolvedValue({ created: 1, errors: [{ row: 2, message: "x" }] });
+    const { result } = renderHook(() => useProductsImport(cfg, vi.fn()));
+    await act(async () => { await result.current.onFile(new File(["x"], "p.xlsx")); });
+    await act(async () => { await result.current.confirm(); });
+    expect(result.current.done).toBe("Imported 1 product. 1 row skipped.");
+  });
+
+  it("auto-closes after a clean import (every row saved, nothing skipped)", async () => {
+    vi.useFakeTimers();
+    const onClose = vi.fn();
+    parseProductsRows.mockReturnValue([
+      { product: prod(), error: null },
+      { product: prod({ productName: "R", unit: "quantity", packs: [] }), error: null },
+    ]);
+    readSheetRows.mockResolvedValue([{ "Product Name": "P" }]);
+    apiRequest.mockResolvedValue({ created: 2, errors: [] });
+    const { result } = renderHook(() => useProductsImport(cfg, onClose));
+    await act(async () => { await result.current.onFile(new File(["x"], "p.xlsx")); });
+    await act(async () => { await result.current.confirm(); });
+    expect(result.current.done).toBe("Imported 2 products."); // message shows first
+    expect(onClose).not.toHaveBeenCalled();
+    await act(async () => { vi.advanceTimersByTime(1500); }); // then auto-closes to the list
+    expect(onClose).toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+
+  it("cancels a pending auto-close when a new file is chosen in the success window", async () => {
+    vi.useFakeTimers();
+    const onClose = vi.fn();
+    parseProductsRows.mockReturnValue([{ product: prod(), error: null }]);
+    readSheetRows.mockResolvedValue([{ "Product Name": "P" }]);
+    apiRequest.mockResolvedValue({ created: 1, errors: [] });
+    const { result } = renderHook(() => useProductsImport(cfg, onClose));
+    await act(async () => { await result.current.onFile(new File(["x"], "p.xlsx")); });
+    await act(async () => { await result.current.confirm(); }); // schedules close in 1500ms
+    await act(async () => { vi.advanceTimersByTime(500); });     // partway through the window
+    await act(async () => { await result.current.onFile(new File(["y"], "q.xlsx")); }); // new file
+    await act(async () => { vi.advanceTimersByTime(2000); });    // old timer would have fired
+    expect(onClose).not.toHaveBeenCalled();                      // but it was cancelled
+    expect(result.current.fileName).toBe("q.xlsx");             // new file kept
+    vi.useRealTimers();
+  });
+
+  it("stays open (no auto-close) when any row was skipped", async () => {
+    vi.useFakeTimers();
+    const onClose = vi.fn();
+    apiRequest.mockResolvedValue({ created: 2, errors: [] }); // server clean, but a client-error row exists
+    const { result } = await withRows(onClose); // review fixture has one r.error row
+    await act(async () => { await result.current.confirm(); });
+    await act(async () => { vi.advanceTimersByTime(5000); });
+    expect(onClose).not.toHaveBeenCalled();
+    vi.useRealTimers();
   });
 
   it("pluralises cleanly and skips invalidation when nothing was created", async () => {
     apiRequest.mockResolvedValue({ created: 0, errors: [] });
-    const { result } = await withRows();
+    const { result } = await withRows(); // fixture has 1 client-error row → 1 skipped
     await act(async () => { await result.current.confirm(); });
-    expect(result.current.done).toBe("Imported 0 products.");
+    expect(result.current.done).toBe("Imported 0 products. 1 row skipped.");
     expect(invalidateQueries).not.toHaveBeenCalled();
   });
 
@@ -84,6 +144,18 @@ describe("useProductsImport", () => {
     const { result } = await withRows();
     await act(async () => { await result.current.confirm(); });
     expect(result.current.error).toBe("server down");
+    expect(result.current.busy).toBe(false);
+  });
+
+  it("blocks an over-cap import before any request, with a clear message", async () => {
+    // 501 ready rows (> MAX_IMPORT_PRODUCTS of 500) — confirm() must short-circuit.
+    parseProductsRows.mockReturnValue(Array.from({ length: 501 }, () => ({ product: prod(), error: null })));
+    readSheetRows.mockResolvedValue([{ "Product Name": "P" }]);
+    const { result } = renderHook(() => useProductsImport(cfg, vi.fn()));
+    await act(async () => { await result.current.onFile(new File(["x"], "p.xlsx")); });
+    await act(async () => { await result.current.confirm(); });
+    expect(apiRequest).not.toHaveBeenCalled();
+    expect(result.current.error).toMatch(/at most 500 products/i);
     expect(result.current.busy).toBe(false);
   });
 

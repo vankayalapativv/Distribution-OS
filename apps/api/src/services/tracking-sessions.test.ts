@@ -35,6 +35,17 @@ describe("startTrackingSession", () => {
     const sql = makeSql({ get_active_tracking_session: [], get_tracking_session_by_client_session_id: [], create_tracking_session: [SESSION] });
     expect(await startTrackingSession(sql, input())).toMatchObject({ existing: false });
   });
+  it("retires a stale prior-day session before starting (defect B — never reuse yesterday's row)", async () => {
+    // getActiveTrackingSession is date-scoped, so a stale prior-day session reads
+    // as [] here; the start must still fire the close UPDATE first (it frees the
+    // one-active-per-user-device unique index so today's INSERT can win).
+    const sql = makeSql({ get_active_tracking_session: [], get_tracking_session_by_client_session_id: [], create_tracking_session: [SESSION] });
+    await startTrackingSession(sql, input({ role: "SALES_EXECUTIVE" }));
+    expect(calledTag(sql, "close_stale_prior_day_sessions")).toBe(true);
+    // the close must run before the INSERT, not after
+    const tags = sql.calls.map((c) => c.tag);
+    expect(tags.indexOf("close_stale_prior_day_sessions")).toBeLessThan(tags.indexOf("create_tracking_session"));
+  });
   it("500s when the insert does nothing and no winner exists", async () => {
     const sql = makeSql({ get_active_tracking_session: [], get_tracking_session_by_client_session_id: [], create_tracking_session: [] });
     await expect(startTrackingSession(sql, input())).rejects.toMatchObject({ status: 500 });

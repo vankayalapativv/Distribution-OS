@@ -131,11 +131,46 @@ export async function getActiveTrackingSession(sql: SqlClient, userId: string) {
     from gps_tracking_sessions
     where user_id = ${userId}::uuid
       and status = 'active'
+      and session_date = (now() at time zone 'Asia/Kolkata')::date
     order by started_at desc nulls last, created_at desc
     limit 1
   ` as Row[];
 
   return session ? mapSession(session) : null;
+}
+
+/**
+ * Close any still-'active' tracking session for this user whose IST day has
+ * already passed. The auto-close cron normally does this at the SE 8 PM /
+ * Logistics midnight cutoff, but if a cron tick is missed (or the worker wasn't
+ * yet deployed) the stale prior-day session is poison: (a) it holds the
+ * `gps_tracking_sessions_one_active_per_user_device` partial unique index, so
+ * today's Start-Day INSERT conflicts and the catch path hands the stale session
+ * back as the "winner" — tracking silently resumes onto yesterday's row; and
+ * (b) every point of the new day is then dated after that row's session_date, so
+ * isAfterAllowedEndTime drops all of them. Self-heal on Start Day so a missed
+ * cron tick can never cost a whole day of tracking (this is what bit Srikanth).
+ */
+async function closeStalePriorDaySessions(
+  sql: SqlClient,
+  userId: string,
+  role: string | null | undefined,
+) {
+  const cutoffHour = trackingCutoffHour(role) ?? LOGISTICS_TRACKING_STOP_HOUR;
+  await sql`
+    /* close_stale_prior_day_sessions */
+    update gps_tracking_sessions
+    set status = 'ended',
+        ended_at = coalesce(
+          ended_at,
+          ((session_date::text || ' ' || lpad(${cutoffHour}::text, 2, '0') || ':00')::timestamp
+            at time zone coalesce(timezone, 'Asia/Kolkata'))
+        ),
+        ended_reason = coalesce(ended_reason, 'server_auto_stop')
+    where user_id = ${userId}::uuid
+      and status = 'active'
+      and session_date < (now() at time zone 'Asia/Kolkata')::date
+  `;
 }
 
 /**
@@ -193,9 +228,16 @@ export async function startTrackingSession(
     startOdometer?: number | null;
   },
 ) {
-  // Already tracking → reuse the live session (the common "Start Day" re-tap).
-  // Back-fill a just-entered Start-day odometer so a re-tap that supplies the
-  // reading isn't dropped on the already-open session.
+  // First, retire any stale prior-day session still flagged 'active' (a missed
+  // auto-close tick). Must run BEFORE the reuse check and the INSERT: otherwise
+  // it holds the one-active-per-user-device unique index and today's start would
+  // resume onto yesterday's row, and every new-day point would then be dropped.
+  await closeStalePriorDaySessions(sql, input.userId, input.role);
+
+  // Already tracking TODAY → reuse the live session (the common "Start Day"
+  // re-tap). getActiveTrackingSession is scoped to today's IST date, so a
+  // prior-day session is never reused here. Back-fill a just-entered Start-day
+  // odometer so a re-tap that supplies the reading isn't dropped.
   const existing = await getActiveTrackingSession(sql, input.userId);
   if (existing) {
     await backfillStartOdometer(sql, existing.trackingSessionId, input.startOdometer);

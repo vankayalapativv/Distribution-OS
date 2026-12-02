@@ -3645,4 +3645,13 @@ Connecting Claude to the MCP (`distribution-os-mcp.vardhansystems.workers.dev`) 
 - The QR still only renders when the enterprise has a UPI id set (`if (co.upiId)` guard in `drawFooter`).
 - **Why:** owner wanted whoever scans to be free to send any amount.
 - Scope: invoice PDF only. Generated invoices render on-demand from data, so re-downloading an existing invoice reflects the change immediately (no stored copy to migrate); uploaded/legacy BAL PDFs are untouched.
-- Rebuild `packages/shared` dist after editing (`pnpm -C packages/shared run build`) — consumers import the compiled `dist/`, not src.
+- The intent string is a pure helper `buildUpiIntent()` (`packages/shared/src/upi-intent.ts`) with a vitest unit test guarding the shape + the absence of `am=`.
+- **Shipped commit `b9fbc21`** (2026-12-02), user-verified locally. **NOT pushed/deployed yet.** `main` is ahead of origin by 4: `0daa8dd` stock transfer value, `8c3bc55` products bulk import, `515e4e5` shared-dist infra (below), `b9fbc21` this QR.
+
+## Shared package: dist no longer committed (2026-12-02, commit `515e4e5`)
+
+`@distribution-os/shared` is consumed via its compiled `dist/`, which used to be committed. Now it's **git-ignored and rebuilt deterministically**:
+- `.gitignore` ignores `/packages/shared/dist/`; the 8 tracked files were untracked.
+- Root `build:shared` script (single source of truth) = `pnpm --filter @distribution-os/shared run build`; root `postinstall` runs it, so every `pnpm install` regenerates `dist/`.
+- `apps/web` + `apps/api` **deploy** scripts prepend `pnpm -w run build:shared` (both bypass turbo, so `^build` wouldn't rebuild shared otherwise). AGENTS.md web-deploy description updated to match.
+- vitest wired into `packages/shared`: `build` uses `tsconfig.json` (excludes `*.test.ts` → stays out of `dist`), `typecheck` uses `tsconfig.test.json` (includes tests).

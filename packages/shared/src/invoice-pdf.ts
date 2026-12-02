@@ -9,6 +9,8 @@
  * AND on Cloudflare Workers (V8 isolate) alike.
  */
 
+import { buildUpiIntent } from "./upi-intent.js";
+
 interface PdfItem {
   description: string; packSizeLitres: number; hsnCode: string;
   qtyUnits: number; rate: number; mrp: number | null; discountPct: number;
@@ -304,12 +306,11 @@ function drawBank(doc: Doc, co: PdfData["company"], g: Geom, y: number): number 
 }
 
 /** Payment QR (centre of the footer row) — vector modules, no canvas (Workers-safe). */
-async function drawPaymentQr(doc: Doc, co: PdfData["company"], inv: PdfData["invoice"], tot: PdfData["totals"], cxQR: number, rowTop: number): Promise<void> {
+async function drawPaymentQr(doc: Doc, co: PdfData["company"], inv: PdfData["invoice"], cxQR: number, rowTop: number): Promise<void> {
   try {
-    // An amount-encoded UPI intent — scanning pre-fills the payee, the exact
-    // payable amount and a note (the invoice number), so the buyer just confirms.
-    const amt = Math.max(0, Math.round(tot.grand));
-    const uri = `upi://pay?pa=${encodeURIComponent(co.upiId)}&pn=${encodeURIComponent(co.legalName || "")}&am=${amt}&cu=INR&tn=${encodeURIComponent(inv.invoiceNumber)}`;
+    // An open-amount UPI intent — scanning pre-fills the payee and a note (the
+    // invoice number), but NOT the amount, so the payer enters whatever they wish.
+    const uri = buildUpiIntent(co.upiId, co.legalName || "", inv.invoiceNumber);
     const qr = await qrMatrix(uri);
     const n = qr.modules.size;
     const quiet = 1;                      // 1-module quiet zone, like margin:1
@@ -324,13 +325,13 @@ async function drawPaymentQr(doc: Doc, co: PdfData["company"], inv: PdfData["inv
     }
     doc.setFillColor(0, 0, 0);
     doc.setFont("helvetica", "normal").setFontSize(FS_SMALL - 1).setTextColor(70);
-    doc.text(`Scan & Pay  Rs. ${inr(tot.grand)}`, cxQR, rowTop + 18 + qs + 11, { align: "center" });
+    doc.text("Scan & Pay any amount", cxQR, rowTop + 18 + qs + 11, { align: "center" });
     doc.setTextColor(0);
   } catch { /* QR is best-effort */ }
 }
 
 /** Footer row (BAL layout): Terms & Conditions | Payment QR | Receiver's Signature. */
-async function drawFooter(doc: Doc, co: PdfData["company"], inv: PdfData["invoice"], tot: PdfData["totals"], g: Geom, y: number): Promise<void> {
+async function drawFooter(doc: Doc, co: PdfData["company"], inv: PdfData["invoice"], g: Geom, y: number): Promise<void> {
   const { L, R } = g;
   const rowTop = y;
   const cA = L + 248;          // end of the Terms column
@@ -351,7 +352,7 @@ async function drawFooter(doc: Doc, co: PdfData["company"], inv: PdfData["invoic
   for (const ln of termsLines) { ty2 += 11; doc.text(ln, L + 6, ty2); }
   doc.setTextColor(0);
 
-  if (co.upiId) await drawPaymentQr(doc, co, inv, tot, cxQR, rowTop);
+  if (co.upiId) await drawPaymentQr(doc, co, inv, cxQR, rowTop);
 
   // Receiver's Signature + authorised signatory (right)
   doc.setFont("helvetica", "bold").setFontSize(FS_BODY).text("Receiver's Signature", cB + 6, rowTop + 15);
@@ -398,7 +399,7 @@ export async function buildInvoiceDoc(data: PdfData) {
   y += 18;
 
   y = drawBank(doc, co, g, y);
-  await drawFooter(doc, co, inv, tot, g, y);
+  await drawFooter(doc, co, inv, g, y);
 
   if (inv.docStatus === "cancelled") drawCancelledWatermark(doc, g);
 

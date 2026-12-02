@@ -3634,3 +3634,15 @@ Connecting Claude to the MCP (`distribution-os-mcp.vardhansystems.workers.dev`) 
 **Payload:** the reminder customer-picker crash fix — a React-Query `["customers"]` key collision where the reminder form's plain `useQuery` read `useCachedQuery`'s wrapped `{data,fromCache}` value, so `allCustomers.filter(...)` threw "undefined is not a function" on the first keystroke in the reminder customer search. Fix: the reminder form (`components/reminders/use-reminder-form.ts`) now uses `useCachedQuery` (same key AND cacheKey) like the Customers tab. Verified live on an Android emulator (new + edit flows).
 
 **⚠️ Store propagation lag:** "approved/live in the console" ≠ every device updated instantly. On 2026-12-02 a fresh Play-Store install on an emulator still pulled 1.0.2 (vc7) while the console already showed 1.0.4 as the active release — Google's CDN/device-eligibility rollout takes time. Expect this gap on every release.
+
+---
+
+## Invoice payment QR — now OPEN-AMOUNT (2026-12-02)
+
+**Supersedes the 2026-08-06 "PDF REWORK + UPI QR" entry above**, which described a fixed-amount QR (`am=<2dp>` / caption "Scan & pay via UPI / INR <total>"). The footer payment QR is now **open-amount**: the payer chooses the amount.
+
+- `drawPaymentQr` in `packages/shared/src/invoice-pdf.ts` builds `upi://pay?pa=<upiId>&pn=<legalName>&cu=INR&tn=<invoiceNumber>` — **no `&am=`** (and no `tot` param). Caption reads **"Scan & Pay any amount"**.
+- The QR still only renders when the enterprise has a UPI id set (`if (co.upiId)` guard in `drawFooter`).
+- **Why:** owner wanted whoever scans to be free to send any amount.
+- Scope: invoice PDF only. Generated invoices render on-demand from data, so re-downloading an existing invoice reflects the change immediately (no stored copy to migrate); uploaded/legacy BAL PDFs are untouched.
+- Rebuild `packages/shared` dist after editing (`pnpm -C packages/shared run build`) — consumers import the compiled `dist/`, not src.

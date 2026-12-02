@@ -16,6 +16,8 @@
     "setup": "pnpm --filter @distribution-os/db run setup",
     "check:cycles": "node scripts/check-cycles.mjs apps/api/src",
     "sonar": "sonar-scanner -Dsonar.scanner.skipJreProvisioning=false",
+    "build:shared": "pnpm --filter @distribution-os/shared run build",
+    "postinstall": "pnpm run build:shared",
     "prepare": "husky",
     "test:coverage": "turbo run test:coverage"
   },

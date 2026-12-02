@@ -21,3 +21,5 @@ node_modules
 # Local working data — invoice/ledger PDFs pulled down for testing
 # (customer data, never commit)
 *.pdf
+# Generated build output of the shared package (rebuilt on install via root postinstall)
+/packages/shared/dist/

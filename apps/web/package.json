@@ -11,7 +11,7 @@
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
-    "deploy": "node scripts/copy-maplibre-worker.mjs && opennextjs-cloudflare build && wrangler deploy",
+    "deploy": "pnpm -w run build:shared && node scripts/copy-maplibre-worker.mjs && opennextjs-cloudflare build && wrangler deploy",
     "preview:worker": "node scripts/copy-maplibre-worker.mjs && opennextjs-cloudflare build && wrangler dev",
     "typecheck": "tsc --noEmit",
     "test:coverage": "vitest run --coverage"

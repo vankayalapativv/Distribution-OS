@@ -47,6 +47,28 @@ describe("getCustomerCreditStatus (per-customer overdue model)", () => {
     const sql = makeSql({ ...base({}), get_customer_credit_days: [{ creditDays: 45 }] });
     expect((await getCustomerCreditStatus(sql, "c1")).creditOverdueDays).toBe(45);
   });
+
+  // Regression guard: the overdue booleans are computed in SQL (mocked above), so
+  // this pins the FULL production opening-overdue predicate at the query-text level.
+  // It couples this offline test tightly to the real clause, so a semantic drift —
+  // dropping the credit_days offset (the original bug), weakening the strict `>`,
+  // removing the outstanding filter, or changing the IST cast — fails here, not just
+  // a bare `+ credit_days` removal. (The DB test in customers-credit-db.test.ts then
+  // proves the same predicate's runtime semantics against real Postgres.)
+  it("pins the full opening-overdue predicate (outstanding filter + IST strict-> + credit_days offset)", async () => {
+    const sql = makeSql({ ...base({}), get_customer_credit_days: [{ creditDays: 45 }] });
+    await getCustomerCreditStatus(sql, "c1");
+    const overdueCall = sql.calls.find((c) => c.tag === "customer_overdue_past_due");
+    expect(overdueCall, "overdue query should run").toBeDefined();
+    // Only openings that still owe are considered…
+    expect(overdueCall!.text).toMatch(/ob\.outstanding_amount\s*>\s*0/);
+    // …and overdue only once today (IST) is strictly past as_of_date + credit_days::int.
+    expect(overdueCall!.text).toMatch(
+      /\(now\(\) at time zone 'Asia\/Kolkata'\)::date\s*>\s*ob\.as_of_date\s*\+\s*\?\s*::int/,
+    );
+    // The bound value is the customer's own credit_days (45 here), not a constant.
+    expect(overdueCall!.params).toContain(45);
+  });
 });
 
 const CTX = { userId: "u1", role: "SUPER_ADMIN" as const };

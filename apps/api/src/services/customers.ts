@@ -422,10 +422,13 @@ export async function getCustomerCreditStatus(
                   where sr.customer_id = ${customerId}::uuid), 0)
     )::numeric as "ledgerBalance"
   `,
-    // Overdue when PAST due — no company-wide grace. An invoice is overdue once
-    // now is past its due_date (which already encodes the customer's credit_days);
-    // an opening balance (pre-system carry-forward, no due date) is overdue once
-    // now is past its as_of_date.
+    // Overdue when PAST due — no company-wide grace, but the customer's OWN credit
+    // period applies to both sources. An invoice is overdue once now is past its
+    // due_date (which already encodes invoice_date + credit_days). An opening
+    // balance (pre-system carry-forward) has no invoice_date, so its credit clock
+    // runs from as_of_date: it is overdue only once now is past as_of_date +
+    // credit_days — the SAME credit period the invoice path gets, so a freshly
+    // migrated balance isn't treated as instantly overdue.
     sql`
     /* customer_overdue_past_due */
     select
@@ -439,7 +442,7 @@ export async function getCustomerCreditStatus(
         select 1 from customer_opening_balances ob
         where ob.customer_id = ${customerId}::uuid
           and ob.outstanding_amount > 0
-          and (now() at time zone 'Asia/Kolkata')::date > ob.as_of_date
+          and (now() at time zone 'Asia/Kolkata')::date > ob.as_of_date + ${creditOverdueDays}::int
       ) as "openingOverdue"
   `,
   ]);

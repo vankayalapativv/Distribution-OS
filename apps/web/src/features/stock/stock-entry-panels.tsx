@@ -33,8 +33,9 @@ interface PanelProps {
 const defaultLoc = (ls: StockLocation[]) => ls.find((l) => l.isDefault)?.id ?? ls[0]?.id ?? "";
 const plural = (n: number) => (n === 1 ? "" : "s");
 
-/** A titled card — mirrors the /stock dashboard Sections. */
-function Section({ title, sub, children }: Readonly<{ title: string; sub?: ReactNode; children: ReactNode }>) {
+/** A titled card — mirrors the /stock dashboard Sections. Exported so the
+ *  loading skeleton (`stock-skeletons.tsx`) can reuse the real card chrome. */
+export function Section({ title, sub, children }: Readonly<{ title: string; sub?: ReactNode; children: ReactNode }>) {
   return (
     <section className="overflow-hidden rounded-xl border border-border">
       <header className="flex items-center justify-between gap-3 border-b border-border bg-card px-4 py-2.5">

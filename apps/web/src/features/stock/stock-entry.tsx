@@ -5,10 +5,10 @@ import { useQuery } from "@tanstack/react-query";
 import { withQueryClient } from "@/components/data-table/query-provider";
 import { PageHeader } from "@/components/page-header";
 import { DashboardShell } from "@/features/shell/dashboard-shell";
-import { Skeleton } from "@/components/ui/skeleton";
 import { type ActionConfig } from "@/lib/api-client";
 import { fetchLocations } from "./stock-api";
 import { AdjustPanel, OpeningPanel, StockInPanel, TransferPanel } from "./stock-entry-panels";
+import { StockEntrySkeleton } from "./stock-skeletons";
 
 type Role = "SUPER_ADMIN" | "MANAGER" | "ACCOUNTANT";
 export type EntryType = "in" | "opening" | "transfer" | "adjust";
@@ -38,7 +38,7 @@ function StockEntryInner({ role, actionConfig, initialType }: Readonly<{ role: R
 
   let body: ReactNode;
   if (locQ.isLoading) {
-    body = <div className="flex flex-col gap-3"><Skeleton className="h-28 w-full" /><Skeleton className="h-40 w-full" /></div>;
+    body = <StockEntrySkeleton type={type} />;
   } else if (locations.length === 0) {
     body = <p className="rounded-xl border border-dashed border-border py-10 text-center text-sm text-muted-foreground">Add a godown first — stock entry needs at least one godown.</p>;
   } else {

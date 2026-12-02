@@ -35,15 +35,31 @@ describe("startTrackingSession", () => {
     const sql = makeSql({ get_active_tracking_session: [], get_tracking_session_by_client_session_id: [], create_tracking_session: [SESSION] });
     expect(await startTrackingSession(sql, input())).toMatchObject({ existing: false });
   });
-  it("retires a stale prior-day session before starting (defect B — never reuse yesterday's row)", async () => {
-    // getActiveTrackingSession is date-scoped, so a stale prior-day session reads
-    // as [] here; the start must still fire the close UPDATE first (it frees the
-    // one-active-per-user-device unique index so today's INSERT can win).
+  it("retires a stale prior-day session right before the INSERT (defect B — never reuse yesterday's row)", async () => {
+    // A genuinely-new start (no today session, no replay): the close UPDATE must
+    // fire before the INSERT so it frees the one-active-per-user-device unique
+    // index and today's row wins instead of resuming onto yesterday's.
     const sql = makeSql({ get_active_tracking_session: [], get_tracking_session_by_client_session_id: [], create_tracking_session: [SESSION] });
     await startTrackingSession(sql, input({ role: "SALES_EXECUTIVE" }));
-    expect(calledTag(sql, "close_stale_prior_day_sessions")).toBe(true);
-    // the close must run before the INSERT, not after
     const tags = sql.calls.map((c) => c.tag);
+    expect(tags.indexOf("close_stale_prior_day_sessions")).toBeGreaterThanOrEqual(0);
+    expect(tags.indexOf("close_stale_prior_day_sessions")).toBeLessThan(tags.indexOf("create_tracking_session"));
+  });
+  it("skips the stale-close write on the common re-tap (reuses today's live session)", async () => {
+    // An existing today session short-circuits to reuse — the close UPDATE must
+    // NOT run (deferred to the insert path only), so a re-tap costs no extra write.
+    const sql = makeSql({ get_active_tracking_session: [SESSION], backfill_start_odometer: [] });
+    await startTrackingSession(sql, input());
+    expect(calledTag(sql, "close_stale_prior_day_sessions")).toBe(false);
+  });
+  it("self-heals for LOGISTICS too (the close is role-agnostic; cutoff is derived in SQL)", async () => {
+    // closeStalePriorDaySessions no longer takes a role — its cutoff comes from
+    // the role join in SQL — so a LOGISTICS fresh start must fire it exactly like
+    // an SE one. Guards against a role gate creeping back in.
+    const sql = makeSql({ get_active_tracking_session: [], get_tracking_session_by_client_session_id: [], create_tracking_session: [SESSION] });
+    await startTrackingSession(sql, input({ role: "LOGISTICS" }));
+    const tags = sql.calls.map((c) => c.tag);
+    expect(tags.indexOf("close_stale_prior_day_sessions")).toBeGreaterThanOrEqual(0);
     expect(tags.indexOf("close_stale_prior_day_sessions")).toBeLessThan(tags.indexOf("create_tracking_session"));
   });
   it("500s when the insert does nothing and no winner exists", async () => {

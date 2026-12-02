@@ -2,6 +2,7 @@ import type { SqlClient } from "../lib/db";
 import { notifyAdminsOfDayEvent } from "./admin-notify";
 import { recalculateTrackingSessionDistance } from "./tracking-distance";
 import { recalculateTrackingSessionDwell } from "./tracking-dwell";
+import { LOGISTICS_TRACKING_STOP_HOUR, SE_TRACKING_STOP_HOUR } from "./tracking-sessions";
 
 type Row = Record<string, unknown>;
 
@@ -80,7 +81,7 @@ export async function capExpiredSeSessions(
     from (
       -- Per session, the most restrictive hard-coded cutoff hour of its user's
       -- tracking role (SE 20 / Logistics 24). A user with both roles → the SE 20.
-      select s2.id, min(case when r.code = 'SALES_EXECUTIVE' then 20 else 24 end) as hour
+      select s2.id, min(case when r.code = 'SALES_EXECUTIVE' then ${SE_TRACKING_STOP_HOUR}::int else ${LOGISTICS_TRACKING_STOP_HOUR}::int end) as hour
       from gps_tracking_sessions s2
       join user_roles ur on ur.user_id = s2.user_id
       join roles r on r.id = ur.role_id

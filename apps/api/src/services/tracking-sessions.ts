@@ -150,26 +150,44 @@ export async function getActiveTrackingSession(sql: SqlClient, userId: string) {
  * (b) every point of the new day is then dated after that row's session_date, so
  * isAfterAllowedEndTime drops all of them. Self-heal on Start Day so a missed
  * cron tick can never cost a whole day of tracking (this is what bit Srikanth).
+ *
+ * The ended_at cutoff is derived ONCE from the user's tracking roles using the
+ * same SE-wins-over-Logistics rule the cron applies (SE 20:00, Logistics
+ * next-midnight; SE wins when a user holds both) — so a self-heal close and a
+ * cron close stamp the identical ended_at, regardless of which role the caller
+ * happens to be acting as right now.
+ *
+ * Intentionally does NOT send the admin "auto_end" notification the cron sends:
+ * that alert belongs to the real-time 8 PM close (the day the SE forgot to end),
+ * not to a belated next-morning Start-Day cleanup, which would just be noise. In
+ * the healthy (cron-deployed) state the cron closes the session first and this
+ * is a 0-row no-op anyway.
  */
-async function closeStalePriorDaySessions(
-  sql: SqlClient,
-  userId: string,
-  role: string | null | undefined,
-) {
-  const cutoffHour = trackingCutoffHour(role) ?? LOGISTICS_TRACKING_STOP_HOUR;
+async function closeStalePriorDaySessions(sql: SqlClient, userId: string) {
   await sql`
     /* close_stale_prior_day_sessions */
-    update gps_tracking_sessions
+    update gps_tracking_sessions s
     set status = 'ended',
         ended_at = coalesce(
-          ended_at,
-          ((session_date::text || ' ' || lpad(${cutoffHour}::text, 2, '0') || ':00')::timestamp
-            at time zone coalesce(timezone, 'Asia/Kolkata'))
+          s.ended_at,
+          ((s.session_date::text || ' ' || lpad(coalesce(cutoff.hour, ${LOGISTICS_TRACKING_STOP_HOUR}::int)::text, 2, '0') || ':00')::timestamp
+            at time zone coalesce(s.timezone, 'Asia/Kolkata'))
         ),
-        ended_reason = coalesce(ended_reason, 'server_auto_stop')
-    where user_id = ${userId}::uuid
-      and status = 'active'
-      and session_date < (now() at time zone 'Asia/Kolkata')::date
+        ended_reason = coalesce(s.ended_reason, 'server_auto_stop')
+    from (
+      -- The cutoff is a property of the USER's tracking roles (SE 20 wins over
+      -- Logistics 24 when both are held), so read it ONCE from user_roles and
+      -- cross-join it to every stale row — no per-session scan of
+      -- gps_tracking_sessions (that grouping only exists in the all-users cron).
+      select min(case when r.code = 'SALES_EXECUTIVE' then ${SE_TRACKING_STOP_HOUR}::int else ${LOGISTICS_TRACKING_STOP_HOUR}::int end) as hour
+      from user_roles ur
+      join roles r on r.id = ur.role_id
+      where ur.user_id = ${userId}::uuid
+        and r.code in ('SALES_EXECUTIVE', 'LOGISTICS')
+    ) cutoff
+    where s.user_id = ${userId}::uuid
+      and s.status = 'active'
+      and s.session_date < (now() at time zone 'Asia/Kolkata')::date
   `;
 }
 
@@ -228,12 +246,6 @@ export async function startTrackingSession(
     startOdometer?: number | null;
   },
 ) {
-  // First, retire any stale prior-day session still flagged 'active' (a missed
-  // auto-close tick). Must run BEFORE the reuse check and the INSERT: otherwise
-  // it holds the one-active-per-user-device unique index and today's start would
-  // resume onto yesterday's row, and every new-day point would then be dropped.
-  await closeStalePriorDaySessions(sql, input.userId, input.role);
-
   // Already tracking TODAY → reuse the live session (the common "Start Day"
   // re-tap). getActiveTrackingSession is scoped to today's IST date, so a
   // prior-day session is never reused here. Back-fill a just-entered Start-day
@@ -277,6 +289,14 @@ export async function startTrackingSession(
       );
     }
   }
+
+  // Genuinely new session for today → retire any stale prior-day session still
+  // flagged 'active' (a missed auto-close tick) FIRST. It holds the
+  // one-active-per-user-device partial unique index, so without this the INSERT
+  // below conflicts and the catch path resumes onto yesterday's row — stranding
+  // every new-day point past that row's session_date. Deferred to here (not the
+  // top) so the common re-tap/replay reuse paths skip this write entirely.
+  await closeStalePriorDaySessions(sql, input.userId);
 
   let session: Row | undefined;
   try {

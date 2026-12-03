@@ -2,7 +2,7 @@ import type { SqlClient } from "../lib/db";
 import { notifyAdminsOfDayEvent } from "./admin-notify";
 import { recalculateTrackingSessionDistance } from "./tracking-distance";
 import { recalculateTrackingSessionDwell } from "./tracking-dwell";
-import { LOGISTICS_TRACKING_STOP_HOUR, SE_TRACKING_STOP_HOUR } from "./tracking-sessions";
+import { cutoffHourCaseSql, cutoffInstantSql, SE_TRACKING_STOP_HOUR } from "./tracking-cutoff-sql";
 
 type Row = Record<string, unknown>;
 
@@ -75,13 +75,13 @@ export async function capExpiredSeSessions(
       status = 'ended',
       ended_at = coalesce(
         ended_at,
-        ((s.session_date::text || ' ' || lpad(cutoff.hour::text, 2, '0') || ':00')::timestamp at time zone timezone)
+        ${sql.unsafe(cutoffInstantSql("s.session_date", "s.timezone", "cutoff.hour"))}
       ),
       ended_reason = coalesce(ended_reason, 'server_auto_stop')
     from (
       -- Per session, the most restrictive hard-coded cutoff hour of its user's
       -- tracking role (SE 20 / Logistics 24). A user with both roles → the SE 20.
-      select s2.id, min(case when r.code = 'SALES_EXECUTIVE' then ${SE_TRACKING_STOP_HOUR}::int else ${LOGISTICS_TRACKING_STOP_HOUR}::int end) as hour
+      select s2.id, min(${sql.unsafe(cutoffHourCaseSql("r.code"))}) as hour
       from gps_tracking_sessions s2
       join user_roles ur on ur.user_id = s2.user_id
       join roles r on r.id = ur.role_id
@@ -97,7 +97,7 @@ export async function capExpiredSeSessions(
           and extract(hour from (${now}::timestamptz at time zone timezone)) >= cutoff.hour
         )
       )
-    returning id, user_id as "userId", cutoff.hour as "cutoffHour"
+    returning s.id, s.user_id as "userId", cutoff.hour as "cutoffHour"
   ` as Row[];
 
   // Recalculate distance/dwell for each capped session, and (SE only) tell the
@@ -111,7 +111,7 @@ export async function capExpiredSeSessions(
       const sessionId = str(session.id);
       await recalculateTrackingSessionDistance(sql, sessionId);
       await recalculateTrackingSessionDwell(sql, sessionId);
-      if (Number(session.cutoffHour) === 20) {
+      if (Number(session.cutoffHour) === SE_TRACKING_STOP_HOUR) {
         await notifyAdminsOfDayEvent(sql, {
           seUserId: str(session.userId),
           kind: "auto_end",

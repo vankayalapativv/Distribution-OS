@@ -5,9 +5,11 @@ export interface DailyAttendanceRow {
   userId: string;
   name: string;
   startTime: string | null; // ISO of earliest start that day, or null when absent
-  endTime: string | null; // ISO of the manual "End day" tap, or null if not ended that way
+  endTime: string | null; // ISO the day ended — manual End tap OR the auto-close cutoff
+  endAuto: boolean; // true when system-closed (8 PM cap), not a manual End tap
   startOdometer: number | null; // whole-km reading at Start day, or null
   endOdometer: number | null; // whole-km reading at the manual End day, or null
+  trackedDistanceKm: number | null; // GPS-measured distance that day, the odometer fallback
   present: boolean;
 }
 
@@ -20,9 +22,11 @@ export interface DailyAttendanceResponse {
 export interface MonthlyAttendanceDay {
   date: string; // YYYY-MM-DD
   startTime: string; // ISO
-  endTime: string | null; // ISO of the manual "End day" tap that day, else null
+  endTime: string | null; // ISO the day ended — manual End tap OR the auto-close cutoff
+  endAuto: boolean; // true when system-closed (8 PM cap), not a manual End tap
   startOdometer: number | null;
   endOdometer: number | null;
+  trackedDistanceKm: number | null; // GPS-measured distance that day, the odometer fallback
 }
 
 export interface MonthlyAttendanceResponse {
@@ -44,9 +48,11 @@ export interface AttendanceCell {
   manual: boolean; // set by a Super Admin (vs derived from tracking)
   tracked: boolean; // SE had a Start-day session that day
   startTime: string | null; // ISO of earliest start that day, or null
-  endTime: string | null; // ISO of the manual "End day" tap that day, or null
+  endTime: string | null; // ISO the day ended — manual End tap OR the auto-close cutoff
+  endAuto: boolean; // true when system-closed (8 PM cap), not a manual End tap
   startOdometer: number | null; // whole-km reading at Start day, or null
   endOdometer: number | null; // whole-km reading at the manual End day, or null
+  trackedDistanceKm: number | null; // GPS-measured distance that day, the odometer fallback
   note: string | null;
 }
 

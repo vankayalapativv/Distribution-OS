@@ -22,7 +22,7 @@ const gridData: AttendanceGridResponse = {
 };
 const editTarget: EditTarget = {
   userId: "u1", name: "Asha",
-  cell: { date: "2026-07-01", status: "present", manual: false, tracked: true, startTime: null, endTime: null, startOdometer: null, endOdometer: null, note: null },
+  cell: { date: "2026-07-01", status: "present", manual: false, tracked: true, startTime: null, endTime: null, endAuto: false, startOdometer: null, endOdometer: null, trackedDistanceKm: null, note: null },
 };
 
 function wrapper({ children }: { children: ReactNode }) {

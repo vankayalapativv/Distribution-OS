@@ -52,7 +52,7 @@ export function AttendanceGrid({
       tone: "bg-indigo-100 text-indigo-700",
       icon: <Route />,
       value: k.totalKm > 0 ? km(k.totalKm) : "—",
-      sub: k.kmToday > 0 ? `${km(k.kmToday)} today` : "odometer-based",
+      sub: k.kmToday > 0 ? `${km(k.kmToday)} today` : "odometer + GPS",
     },
   ];
 

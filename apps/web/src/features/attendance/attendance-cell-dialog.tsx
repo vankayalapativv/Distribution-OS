@@ -19,7 +19,7 @@ import {
   type AttendanceStatus,
 } from "./attendance-api";
 import { dayLabel, hoursLabel, istTime, km } from "./attendance-format";
-import { cellHours, odoDistance } from "./attendance-stats";
+import { cellDistance, cellHours } from "./attendance-stats";
 
 export interface EditTarget {
   userId: string;
@@ -40,7 +40,7 @@ const STATUS_DOT: Record<AttendanceStatus, string> = {
 /** The GPS reference for a cell — a bordered readout, matching the Calendar-Grid design. */
 function TrackedReadout({ cell }: Readonly<{ cell: AttendanceCell }>) {
   const hrs = cellHours(cell.startTime, cell.endTime);
-  const dist = odoDistance(cell.startOdometer, cell.endOdometer);
+  const { km: dist, gps } = cellDistance(cell);
   return (
     <div className="space-y-1 rounded-lg border border-border bg-muted/40 p-3 text-sm">
       {cell.tracked ? (
@@ -48,10 +48,14 @@ function TrackedReadout({ cell }: Readonly<{ cell: AttendanceCell }>) {
           <p className="text-foreground">
             Started <span className="font-semibold">{cell.startTime ? istTime(cell.startTime) : "—"}</span> · Ended{" "}
             <span className="font-semibold">{cell.endTime ? istTime(cell.endTime) : "—"}</span>
+            {cell.endAuto ? <span className="text-xs font-normal text-muted-foreground"> (auto)</span> : null}
           </p>
           <p className="text-muted-foreground">
             On field <span className="font-semibold text-foreground">{hoursLabel(hrs)}</span> ·{" "}
-            <span className="font-semibold text-foreground">{dist != null ? km(dist) : "—"}</span>
+            <span className="font-semibold text-foreground">
+              {dist != null ? `${gps ? "~" : ""}${km(dist)}` : "—"}
+            </span>
+            {gps ? <span className="text-xs"> (GPS)</span> : null}
           </p>
           <p className="text-muted-foreground">
             Odometer <span className="font-semibold text-foreground">{km(cell.startOdometer)}</span> →{" "}

@@ -1,10 +1,19 @@
 import { describe, expect, it } from "vitest";
 import type { AttendanceCell, AttendanceGridRow, DailyAttendanceRow } from "./attendance-api";
-import { cellHours, dailyKpis, gridKpis, odoDistance, rowTotals } from "./attendance-stats";
+import {
+  cellDistance,
+  cellHours,
+  dailyKpis,
+  effectiveDistance,
+  gridKpis,
+  odoDistance,
+  rowTotals,
+} from "./attendance-stats";
 
 const cell = (over: Partial<AttendanceCell>): AttendanceCell => ({
   date: "2026-07-01", status: "present", manual: false, tracked: true,
-  startTime: null, endTime: null, startOdometer: null, endOdometer: null, note: null, ...over,
+  startTime: null, endTime: null, endAuto: false, startOdometer: null, endOdometer: null,
+  trackedDistanceKm: null, note: null, ...over,
 });
 
 describe("cellHours", () => {
@@ -21,6 +30,24 @@ describe("odoDistance", () => {
     expect(odoDistance(1000, 1050)).toBe(50);
     expect(odoDistance(1000, null)).toBeNull();
     expect(odoDistance(1050, 1000)).toBeNull(); // rollback guarded
+  });
+});
+
+describe("cellDistance / effectiveDistance", () => {
+  it("prefers the odometer delta when both readings exist", () => {
+    const c = { startOdometer: 1000, endOdometer: 1050, trackedDistanceKm: 37 };
+    expect(cellDistance(c)).toEqual({ km: 50, gps: false });
+    expect(effectiveDistance(c)).toBe(50);
+  });
+  it("falls back to GPS distance when the end odometer is missing", () => {
+    const c = { startOdometer: 1000, endOdometer: null, trackedDistanceKm: 37 };
+    expect(cellDistance(c)).toEqual({ km: 37, gps: true });
+    expect(effectiveDistance(c)).toBe(37);
+  });
+  it("is null when neither an odometer delta nor a GPS distance is available", () => {
+    const c = { startOdometer: null, endOdometer: null, trackedDistanceKm: null };
+    expect(cellDistance(c)).toEqual({ km: null, gps: false });
+    expect(effectiveDistance(c)).toBeNull();
   });
 });
 
@@ -54,6 +81,20 @@ describe("rowTotals", () => {
   it("returns null % when no working day has been seen", () => {
     expect(rowTotals({ userId: "x", name: "X", days: [cell({ status: "week_off" })] }).attendancePct).toBeNull();
   });
+
+  it("credits the GPS distance for a day with no end odometer", () => {
+    const gpsRow: AttendanceGridRow = {
+      userId: "u2",
+      name: "Ravi",
+      days: [
+        // odometer delta wins: 40 km
+        cell({ date: "2026-07-01", startOdometer: 100, endOdometer: 140, trackedDistanceKm: 99 }),
+        // forgot end odometer → GPS estimate counts: 37 km
+        cell({ date: "2026-07-02", startOdometer: 200, endOdometer: null, trackedDistanceKm: 37 }),
+      ],
+    };
+    expect(rowTotals(gpsRow).km).toBe(77);
+  });
 });
 
 describe("gridKpis", () => {
@@ -82,12 +123,20 @@ describe("gridKpis", () => {
 describe("dailyKpis", () => {
   it("counts present / absent / on-field-now and total distance", () => {
     const rows: DailyAttendanceRow[] = [
-      { userId: "u1", name: "Asha", startTime: "x", endTime: "y", startOdometer: 1000, endOdometer: 1050, present: true },
-      { userId: "u2", name: "Ravi", startTime: "x", endTime: null, startOdometer: null, endOdometer: null, present: true },
-      { userId: "u3", name: "Sunil", startTime: null, endTime: null, startOdometer: null, endOdometer: null, present: false },
+      { userId: "u1", name: "Asha", startTime: "x", endTime: "y", endAuto: false, startOdometer: 1000, endOdometer: 1050, trackedDistanceKm: null, present: true },
+      { userId: "u2", name: "Ravi", startTime: "x", endTime: null, endAuto: false, startOdometer: null, endOdometer: null, trackedDistanceKm: null, present: true },
+      { userId: "u3", name: "Sunil", startTime: null, endTime: null, endAuto: false, startOdometer: null, endOdometer: null, trackedDistanceKm: null, present: false },
     ];
     expect(dailyKpis(rows)).toEqual({ totalSe: 3, present: 2, absent: 1, weekOff: 0, onFieldNow: 1, totalKm: 50 });
     // On a Sunday the non-present SE is "week off", not "absent".
     expect(dailyKpis(rows, true)).toEqual({ totalSe: 3, present: 2, absent: 0, weekOff: 1, onFieldNow: 1, totalKm: 50 });
+  });
+
+  it("adds the GPS estimate for a present SE who never entered an end odometer", () => {
+    const rows: DailyAttendanceRow[] = [
+      { userId: "u1", name: "Asha", startTime: "x", endTime: "y", endAuto: true, startOdometer: 1000, endOdometer: null, trackedDistanceKm: 42, present: true },
+    ];
+    // auto-closed day (endTime set) → not on field; distance from GPS fallback.
+    expect(dailyKpis(rows)).toEqual({ totalSe: 1, present: 1, absent: 0, weekOff: 0, onFieldNow: 0, totalKm: 42 });
   });
 });

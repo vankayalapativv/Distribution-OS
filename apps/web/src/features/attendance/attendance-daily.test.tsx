@@ -20,9 +20,9 @@ import { AttendanceDaily } from "./attendance-daily";
 const data: DailyAttendanceResponse = {
   date: "2026-07-28",
   rows: [
-    { userId: "u1", name: "Asha", startTime: "2026-07-28T03:30:00Z", endTime: "2026-07-28T13:00:00Z", startOdometer: 1000, endOdometer: 1050, present: true },
-    { userId: "u2", name: "Ravi", startTime: "2026-07-28T04:00:00Z", endTime: null, startOdometer: null, endOdometer: null, present: true },
-    { userId: "u3", name: "Sunil", startTime: null, endTime: null, startOdometer: null, endOdometer: null, present: false },
+    { userId: "u1", name: "Asha", startTime: "2026-07-28T03:30:00Z", endTime: "2026-07-28T13:00:00Z", endAuto: false, startOdometer: 1000, endOdometer: 1050, trackedDistanceKm: null, present: true },
+    { userId: "u2", name: "Ravi", startTime: "2026-07-28T04:00:00Z", endTime: null, endAuto: false, startOdometer: null, endOdometer: null, trackedDistanceKm: null, present: true },
+    { userId: "u3", name: "Sunil", startTime: null, endTime: null, endAuto: false, startOdometer: null, endOdometer: null, trackedDistanceKm: null, present: false },
   ],
   summary: { total: 3, present: 2, absent: 1 },
 };

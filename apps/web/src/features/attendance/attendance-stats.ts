@@ -19,6 +19,28 @@ export function odoDistance(start: number | null, end: number | null): number | 
   return d >= 0 ? d : null;
 }
 
+interface DistanceInputs {
+  startOdometer: number | null;
+  endOdometer: number | null;
+  trackedDistanceKm: number | null;
+}
+
+/** The distance to credit for a day, in one pass: the odometer delta when the SE
+ *  entered both readings, otherwise the GPS-measured distance (the fallback when
+ *  they forgot the End-day odometer). `km` is null when neither is available;
+ *  `gps` is true when the value is the GPS estimate rather than an odometer delta.
+ *  Single source of the odometer-vs-GPS rule, and computes `odoDistance` once. */
+export function cellDistance(cell: DistanceInputs): { km: number | null; gps: boolean } {
+  const odo = odoDistance(cell.startOdometer, cell.endOdometer);
+  if (odo != null) return { km: odo, gps: false };
+  return { km: cell.trackedDistanceKm, gps: cell.trackedDistanceKm != null };
+}
+
+/** The distance to credit for a day (odometer delta, else GPS fallback, else null). */
+export function effectiveDistance(cell: DistanceInputs): number | null {
+  return cellDistance(cell).km;
+}
+
 export interface RowTotals {
   present: number;
   absent: number;
@@ -74,7 +96,7 @@ export function rowTotals(row: AttendanceGridRow): RowTotals {
     }
     const h = cellHours(c.startTime, c.endTime);
     if (h != null) hours += h;
-    const d = odoDistance(c.startOdometer, c.endOdometer);
+    const d = effectiveDistance(c);
     if (d != null) km += d;
   }
   const presentDays = present + 0.5 * halfDay;
@@ -144,7 +166,7 @@ function todayColumn(rows: AttendanceGridRow[], todayIdx: number) {
     } else if (c.status === "absent") {
       absentToday += 1;
     }
-    const d = odoDistance(c.startOdometer, c.endOdometer);
+    const d = effectiveDistance(c);
     if (d != null) kmToday += d;
   }
   return { inToday, absentToday, onFieldNow, kmToday };
@@ -191,7 +213,7 @@ export function dailyKpis(rows: DailyAttendanceRow[], sunday = false): DailyKpis
       present += 1;
       if (!r.endTime) onFieldNow += 1;
     }
-    const d = odoDistance(r.startOdometer, r.endOdometer);
+    const d = effectiveDistance(r);
     if (d != null) totalKm += d;
   }
   // Sunday is the weekly off: SEs who didn't start their day are "week off", not

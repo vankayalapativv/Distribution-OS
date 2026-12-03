@@ -8,6 +8,7 @@ import {
   getAttendanceSummary,
   getDailyAttendance,
   getMonthlyAttendance,
+  monthBounds,
   setAttendance,
   thisMonthIst,
   todayIst,
@@ -36,19 +37,48 @@ describe("date helpers + validators", () => {
     expect(assertStatus("present")).toBe("present");
     expect(() => assertStatus("vacation")).toThrowError(/Invalid attendance status/);
   });
+  it("rejects regex-valid but impossible dates/months before they reach a ::date cast", () => {
+    // Out-of-range months the old regex-only check let through (→ Postgres 22008 → 500).
+    expect(() => assertMonth("2026-13")).toThrowError(/real calendar month/);
+    expect(() => assertMonth("2026-00")).toThrowError(/real calendar month/);
+    // Impossible dates.
+    expect(() => assertDate("2026-13-45")).toThrowError(/real calendar date/);
+    expect(() => assertDate("2026-02-30")).toThrowError(/real calendar date/); // Feb 30 → normalises
+    expect(assertDate("2024-02-29")).toBe("2024-02-29"); // real leap day stays valid
+  });
+  it("monthBounds gives the sargable half-open [start, next) range, rolling the year in December", () => {
+    expect(monthBounds("2026-06")).toEqual({ start: "2026-06-01", next: "2026-07-01" });
+    expect(monthBounds("2026-09")).toEqual({ start: "2026-09-01", next: "2026-10-01" });
+    expect(monthBounds("2026-12")).toEqual({ start: "2026-12-01", next: "2027-01-01" });
+    expect(monthBounds("2026-01")).toEqual({ start: "2026-01-01", next: "2026-02-01" });
+  });
 });
 
 describe("getDailyAttendance", () => {
   it("rolls call with present derived from a start time", async () => {
     const sql = makeSql({
       attendance_daily: [
-        { userId: "se-1", name: "Asha", startTime: new Date("2026-06-15T03:30:00Z"), endTime: new Date("2026-06-15T13:00:00Z"), startOdometer: "100", endOdometer: "150" },
-        { userId: "se-2", name: "Ravi", startTime: null, endTime: null, startOdometer: null, endOdometer: "abc" },
+        // Manual end: endTime == manualEndTime → not auto.
+        { userId: "se-1", name: "Asha", startTime: new Date("2026-06-15T03:30:00Z"), endTime: new Date("2026-06-15T13:00:00Z"), manualEndTime: new Date("2026-06-15T13:00:00Z"), startOdometer: "100", endOdometer: "150", trackedDistanceKm: "52.4" },
+        { userId: "se-2", name: "Ravi", startTime: null, endTime: null, manualEndTime: null, startOdometer: null, endOdometer: "abc", trackedDistanceKm: null },
       ],
     });
     const rows = await getDailyAttendance(sql, "2026-06-15");
-    expect(rows[0]).toMatchObject({ present: true, startOdometer: 100, endOdometer: 150 });
+    expect(rows[0]).toMatchObject({ present: true, startOdometer: 100, endOdometer: 150, endAuto: false, trackedDistanceKm: 52.4 });
     expect(rows[1]).toMatchObject({ present: false, startTime: null, startOdometer: null, endOdometer: null });
+  });
+
+  it("flags an auto/derived end (endAuto, no manual end) and surfaces the GPS distance with no end odometer", async () => {
+    // endTime here stands in for the SQL-derived end (an actual auto-stop ended_at,
+    // or the 8 PM cutoff for a still-un-ended past-cutoff day); manualEndTime null → auto.
+    const sql = makeSql({
+      attendance_daily: [
+        { userId: "se-1", name: "Asha", startTime: new Date("2026-06-15T03:30:00Z"), endTime: new Date("2026-06-15T14:30:00Z"), manualEndTime: null, startOdometer: "100", endOdometer: null, trackedDistanceKm: "37" },
+      ],
+    });
+    const [row] = await getDailyAttendance(sql, "2026-06-15");
+    expect(row).toMatchObject({ present: true, endAuto: true, endOdometer: null, trackedDistanceKm: 37 });
+    expect(row.endTime).not.toBeNull();
   });
 });
 
@@ -56,13 +86,14 @@ describe("getMonthlyAttendance", () => {
   it("maps each started day (string start time, null/blank date tolerated)", async () => {
     const sql = makeSql({
       attendance_monthly: [
-        { date: new Date("2026-06-10T00:00:00Z"), startTime: "2026-06-10T03:30:00Z", endTime: null, startOdometer: "100", endOdometer: null },
-        { date: null, startTime: null, endTime: null, startOdometer: null, endOdometer: null },
+        { date: new Date("2026-06-10T00:00:00Z"), startTime: "2026-06-10T03:30:00Z", endTime: "2026-06-10T14:30:00Z", manualEndTime: null, startOdometer: "100", endOdometer: null, trackedDistanceKm: "41" },
+        { date: null, startTime: null, endTime: null, manualEndTime: null, startOdometer: null, endOdometer: null, trackedDistanceKm: null },
       ],
     });
     const rows = await getMonthlyAttendance(sql, "se-1", "2026-06");
-    expect(rows[0]).toMatchObject({ date: "2026-06-10", startTime: "2026-06-10T03:30:00Z", endTime: null });
-    expect(rows[1]).toMatchObject({ date: "", startTime: "" });
+    expect(rows[0]).toMatchObject({ date: "2026-06-10", startTime: "2026-06-10T03:30:00Z", endAuto: true, trackedDistanceKm: 41 });
+    expect(rows[0].endTime).not.toBeNull();
+    expect(rows[1]).toMatchObject({ date: "", startTime: "", endAuto: false });
   });
 });
 
@@ -72,7 +103,7 @@ describe("getAttendanceGrid", () => {
     const sql = makeSql({
       attendance_grid_ses: [{ userId: "se-1", name: "Asha" }],
       attendance_grid_tracked: [
-        { userId: "se-1", date: new Date("2026-06-10T00:00:00Z"), startTime: new Date("2026-06-10T03:30:00Z"), endTime: new Date("2026-06-10T13:00:00Z"), startOdometer: "100", endOdometer: "150" },
+        { userId: "se-1", date: new Date("2026-06-10T00:00:00Z"), startTime: new Date("2026-06-10T03:30:00Z"), endTime: new Date("2026-06-10T14:30:00Z"), manualEndTime: null, startOdometer: "100", endOdometer: null, trackedDistanceKm: "63" },
         // Worked a Sunday (2026-06-07) → present, not week_off.
         { userId: "se-1", date: new Date("2026-06-07T00:00:00Z"), startTime: new Date("2026-06-07T03:30:00Z"), endTime: null, startOdometer: "100", endOdometer: null },
         // Worked on a day also marked holiday (2026-06-11) → present wins.
@@ -87,7 +118,7 @@ describe("getAttendanceGrid", () => {
     const grid = await getAttendanceGrid(sql, "2026-06");
     expect(grid.days).toHaveLength(30);
     const byDate = Object.fromEntries(grid.rows[0].days.map((c) => [c.date, c]));
-    expect(byDate["2026-06-10"]).toMatchObject({ status: "present", tracked: true, manual: false });
+    expect(byDate["2026-06-10"]).toMatchObject({ status: "present", tracked: true, manual: false, endAuto: true, trackedDistanceKm: 63 });
     expect(byDate["2026-06-12"]).toMatchObject({ status: "leave", manual: true, note: "sick" });
     expect(byDate["2026-06-05"]).toMatchObject({ status: "absent", tracked: false });
     // Sundays: worked -> present, untracked -> the weekly off (not absent).

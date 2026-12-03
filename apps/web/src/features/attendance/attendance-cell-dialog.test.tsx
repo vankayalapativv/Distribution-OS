@@ -4,7 +4,7 @@ import { CellEditDialog, type EditTarget } from "./attendance-cell-dialog";
 import type { AttendanceCell } from "./attendance-api";
 
 const cell = (over: Partial<AttendanceCell> = {}): AttendanceCell => ({
-  date: "2026-07-28", status: "present", manual: false, tracked: true, startTime: null, endTime: null, startOdometer: null, endOdometer: null, note: null, ...over,
+  date: "2026-07-28", status: "present", manual: false, tracked: true, startTime: null, endTime: null, endAuto: false, startOdometer: null, endOdometer: null, trackedDistanceKm: null, note: null, ...over,
 });
 const target = (over: Partial<AttendanceCell> = {}): EditTarget => ({
   userId: "u1", name: "Asha", cell: cell(over),
@@ -37,6 +37,35 @@ describe("CellEditDialog", () => {
     // Started 10:51 am (IST); no manual End → Ended — (text is split across spans).
     expect(
       screen.getByText((_, el) => el?.tagName === "P" && el.textContent === "Started 10:51 am · Ended —"),
+    ).toBeInTheDocument();
+  });
+
+  it("marks an auto-closed day with (auto) beside the end time", () => {
+    render(
+      <CellEditDialog
+        target={target({ startTime: "2026-07-28T05:21:00Z", endTime: "2026-07-28T14:30:00Z", endAuto: true })}
+        {...handlers()}
+        saving={false}
+        error={null}
+      />,
+    );
+    // Ended 8:00 pm (IST) with the "(auto)" system-closed marker.
+    expect(
+      screen.getByText((_, el) => el?.tagName === "P" && el.textContent === "Started 10:51 am · Ended 8:00 pm (auto)"),
+    ).toBeInTheDocument();
+  });
+
+  it("falls back to the GPS distance (prefixed ~, marked GPS) when there is no end odometer", () => {
+    render(
+      <CellEditDialog
+        target={target({ startOdometer: 45200, endOdometer: null, trackedDistanceKm: 37 })}
+        {...handlers()}
+        saving={false}
+        error={null}
+      />,
+    );
+    expect(
+      screen.getByText((_, el) => el?.tagName === "P" && el.textContent === "On field — · ~37 km (GPS)"),
     ).toBeInTheDocument();
   });
 

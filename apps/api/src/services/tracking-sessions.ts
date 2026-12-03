@@ -1,5 +1,11 @@
 import type { SqlClient } from "../lib/db";
 import { ApiError } from "../lib/errors";
+import {
+  cutoffHourCaseSql,
+  cutoffInstantSql,
+  LOGISTICS_TRACKING_STOP_HOUR,
+  SE_TRACKING_STOP_HOUR,
+} from "./tracking-cutoff-sql";
 import { recalculateTrackingSessionDistance } from "./tracking-distance";
 import { recalculateTrackingSessionDwell } from "./tracking-dwell";
 
@@ -79,16 +85,17 @@ function localDateTimeParts(iso: string, timezone: string) {
   };
 }
 
-// Hard-coded tracking auto-close hours (IST), identical for every enterprise.
-// Sales Executives are tracked until 8 PM (20:00) of their IST day; Logistics
-// until the END of the IST day (hour 24). Points recorded at or after the hour on
-// the session's day are dropped, and the auto-stop cron force-closes the session
-// (SE re-start blocked until tomorrow). With the Logistics cutoff at 24, same-day
-// points are always kept (hour is 0-23, never >= 24) and only points spilling into
-// the next IST date are dropped — i.e. the run auto-closes at the date rollover.
-// SEs/Logistics can also end early with the in-app "End day" / "End run" button.
-export const SE_TRACKING_STOP_HOUR = 20;
-export const LOGISTICS_TRACKING_STOP_HOUR = 24;
+// The hard-coded tracking auto-close hours (SE 20:00, Logistics end-of-IST-day)
+// and the cutoff SQL builders live in one place — `tracking-cutoff-sql.ts` — so
+// the attendance readers, the auto-close cron and this self-heal share one rule.
+// Points recorded at or after the hour on the session's day are dropped, and the
+// auto-stop cron force-closes the session (SE re-start blocked until tomorrow).
+// With the Logistics cutoff at 24, same-day points are always kept (hour is
+// 0-23, never >= 24) and only points spilling into the next IST date are dropped
+// — i.e. the run auto-closes at the date rollover. SEs/Logistics can also end
+// early with the in-app "End day" / "End run" button.
+// Re-exported so existing importers of these constants keep working unchanged.
+export { LOGISTICS_TRACKING_STOP_HOUR, SE_TRACKING_STOP_HOUR };
 
 export function trackingCutoffHour(role: string | null | undefined): number | null {
   if (role === "SALES_EXECUTIVE") return SE_TRACKING_STOP_HOUR;
@@ -170,8 +177,7 @@ async function closeStalePriorDaySessions(sql: SqlClient, userId: string) {
     set status = 'ended',
         ended_at = coalesce(
           s.ended_at,
-          ((s.session_date::text || ' ' || lpad(coalesce(cutoff.hour, ${LOGISTICS_TRACKING_STOP_HOUR}::int)::text, 2, '0') || ':00')::timestamp
-            at time zone coalesce(s.timezone, 'Asia/Kolkata'))
+          ${sql.unsafe(cutoffInstantSql("s.session_date", "s.timezone", `coalesce(cutoff.hour, ${LOGISTICS_TRACKING_STOP_HOUR})`))}
         ),
         ended_reason = coalesce(s.ended_reason, 'server_auto_stop')
     from (
@@ -179,7 +185,7 @@ async function closeStalePriorDaySessions(sql: SqlClient, userId: string) {
       -- Logistics 24 when both are held), so read it ONCE from user_roles and
       -- cross-join it to every stale row — no per-session scan of
       -- gps_tracking_sessions (that grouping only exists in the all-users cron).
-      select min(case when r.code = 'SALES_EXECUTIVE' then ${SE_TRACKING_STOP_HOUR}::int else ${LOGISTICS_TRACKING_STOP_HOUR}::int end) as hour
+      select min(${sql.unsafe(cutoffHourCaseSql("r.code"))}) as hour
       from user_roles ur
       join roles r on r.id = ur.role_id
       where ur.user_id = ${userId}::uuid

@@ -143,7 +143,14 @@ vi.mock("@neondatabase/serverless", () => {
 
     return [];
     },
-    { transaction: (queries: Promise<unknown>[]) => Promise.all(queries) },
+    {
+      transaction: (queries: Promise<unknown>[]) => Promise.all(queries),
+      // Raw-SQL fragment helper (neon's sql.unsafe). The services embed shared
+      // constant SQL (cutoff rules) via `${sql.unsafe(...)}`; this fake only needs
+      // to hand back a wrappable object — the tagged-template matcher above keys on
+      // the `/* tag */`, not the interpolated fragment, so the value is ignored.
+      unsafe: (text: string) => ({ unsafeRawSql: text }),
+    },
   );
   return { neon: () => mockSql };
 });

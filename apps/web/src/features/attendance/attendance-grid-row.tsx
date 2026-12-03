@@ -10,12 +10,13 @@ import type { EditTarget } from "./attendance-cell-dialog";
 import { fmtDays, hoursLabel, initials, km } from "./attendance-format";
 import { cellHours, rowTotals } from "./attendance-stats";
 
-/** Cell glyph: on-field hours when known, else the status short code (· for week-off). */
+/** Cell glyph: on-field hours (e.g. "9h") when known, else the status short code
+ *  (· for week-off). The "h" makes the number read as hours, not a bare count. */
 function dayContent(c: AttendanceCell): string {
   if (!c.status) return "";
   if (c.status === "present" || c.status === "half_day") {
     const h = cellHours(c.startTime, c.endTime);
-    if (h != null) return String(Math.round(h));
+    if (h != null) return `${Math.round(h)}h`;
     return ATTENDANCE_STATUS_META[c.status].short;
   }
   if (c.status === "week_off") return "·";

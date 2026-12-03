@@ -5,7 +5,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { StatusBadge } from "@/components/status-badge";
 import type { DailyAttendanceRow } from "./attendance-api";
 import { hoursLabel, initials, istMinutes, istTime, km } from "./attendance-format";
-import { cellHours, odoDistance } from "./attendance-stats";
+import { cellHours, effectiveDistance } from "./attendance-stats";
 
 const AXIS_START = 8 * 60; // 8:00 am
 const AXIS_END = 20 * 60; // 8:00 pm
@@ -24,7 +24,7 @@ function Row({ r, sunday }: Readonly<{ r: DailyAttendanceRow; sunday: boolean }>
   const start = istMinutes(r.startTime);
   const end = istMinutes(r.endTime);
   const hrs = cellHours(r.startTime, r.endTime);
-  const dist = odoDistance(r.startOdometer, r.endOdometer);
+  const dist = effectiveDistance(r);
 
   return (
     <div className="grid grid-cols-1 items-center gap-3 border-b border-border px-4 py-3 last:border-0 sm:grid-cols-[180px_1fr_120px]">

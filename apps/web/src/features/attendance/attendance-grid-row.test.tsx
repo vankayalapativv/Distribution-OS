@@ -4,7 +4,7 @@ import { AttendanceGridRow } from "./attendance-grid-row";
 import type { AttendanceCell, AttendanceGridRow as Row } from "./attendance-api";
 
 const cell = (over: Partial<AttendanceCell>): AttendanceCell => ({
-  date: "2026-07-01", status: "present", manual: false, tracked: true, startTime: null, endTime: null, startOdometer: null, endOdometer: null, note: null, ...over,
+  date: "2026-07-01", status: "present", manual: false, tracked: true, startTime: null, endTime: null, endAuto: false, startOdometer: null, endOdometer: null, trackedDistanceKm: null, note: null, ...over,
 });
 const row: Row = {
   userId: "u1",
@@ -32,6 +32,18 @@ describe("AttendanceGridRow", () => {
     // No times → Hrs/Km show "—".
     const cells = screen.getByRole("row").querySelectorAll("td");
     expect(cells[cells.length - 1]).toHaveTextContent("2 / 3");
+  });
+
+  it("shows on-field hours as e.g. '9h' for a worked day with start + end times", () => {
+    const hoursRow: Row = {
+      userId: "u2",
+      name: "Ravi",
+      days: [
+        cell({ date: "2026-07-01", status: "present", startTime: "2026-07-01T03:30:00Z", endTime: "2026-07-01T12:30:00Z" }),
+      ],
+    };
+    render(<table><tbody><AttendanceGridRow row={hoursRow} today="2026-07-01" canEdit={false} onEdit={vi.fn()} /></tbody></table>);
+    expect(screen.getByText("9h")).toBeInTheDocument();
   });
 
   it("edits a past cell when allowed; future + read-only cells stay locked", () => {

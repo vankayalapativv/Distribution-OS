@@ -16,7 +16,9 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type { ActionConfig } from "@/lib/api-client";
+import { searchKey, searchMatch } from "@/lib/search";
 import { BillingCardV2 } from "@/features/billing/billing-card-v2";
+import { SubscriptionInvoicesList } from "@/features/billing/subscription-invoices-list";
 import type { BillingAccessV2, BillingChargeV2 } from "@/features/billing/billing-v2-api";
 import { PanelHeader, type SettingsRole, type SystemSettings, type UserProfile } from "./settings-shared";
 import { AccountPanel } from "./settings-profile";
@@ -64,13 +66,15 @@ export function SettingsDialog({
           { key: "account", label: "Account", Icon: User, show: true },
           { key: "security", label: "Security", Icon: Lock, show: true },
           { key: "company", label: "Company", Icon: Building2, show: role === "SUPER_ADMIN" && !!systemSettings },
-          { key: "billing", label: "Billing", Icon: CreditCard, show: role === "SUPER_ADMIN" && !!billingAccess },
+          // Billing shows for every web role: SUPER_ADMIN gets the pay card +
+          // charges, all three roles get the GST tax-invoice list below it.
+          { key: "billing", label: "Billing", Icon: CreditCard, show: true },
           { key: "rules", label: "Business Rules", Icon: SlidersHorizontal, show: role === "SUPER_ADMIN" && !!systemSettings },
           { key: "dues", label: "Collection Dues", Icon: CalendarClock, show: role === "SUPER_ADMIN" },
           { key: "mcp", label: "MCP", Icon: Plug, show: role === "SUPER_ADMIN" },
         ] as Array<{ key: SectionKey; label: string; Icon: LucideIcon; show: boolean }>
       ).filter((s) => s.show),
-    [role, systemSettings, billingAccess],
+    [role, systemSettings],
   );
 
   const keys = sections.map((s) => s.key);
@@ -78,9 +82,8 @@ export function SettingsDialog({
   const [active, setActive] = useState<SectionKey>(keys.includes(preferred) ? preferred : "account");
   const [query, setQuery] = useState("");
 
-  const filtered = query.trim()
-    ? sections.filter((s) => s.label.toLowerCase().includes(query.trim().toLowerCase()))
-    : sections;
+  const nq = searchKey(query);
+  const filtered = nq ? sections.filter((s) => searchMatch(s.label, nq)) : sections;
 
   const close = () => (dismissMode === "back" ? router.back() : router.push(closeHref));
 
@@ -153,10 +156,18 @@ export function SettingsDialog({
           {active === "company" && systemSettings && (
             <CompanyPanel company={systemSettings.company} actionConfig={actionConfig} />
           )}
-          {active === "billing" && billingAccess && (
+          {active === "billing" && (
             <>
-              <PanelHeader title="Billing" subtitle="Monthly payment, billed for all active users." />
-              <BillingCardV2 initialAccess={billingAccess} initialCharges={billingCharges} actionConfig={actionConfig} />
+              <PanelHeader
+                title="Billing"
+                subtitle={
+                  billingAccess ? "Monthly payment, billed for all active users." : "Your monthly subscription tax invoices."
+                }
+              />
+              {billingAccess && (
+                <BillingCardV2 initialAccess={billingAccess} initialCharges={billingCharges} actionConfig={actionConfig} />
+              )}
+              <SubscriptionInvoicesList actionConfig={actionConfig} />
             </>
           )}
           {active === "rules" && systemSettings && <RulesPanel />}

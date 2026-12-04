@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { apiRequest, errorMessage, type ActionConfig } from "@/lib/api-client";
+import { searchKey, searchMatchAny } from "@/lib/search";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import type { MarketPhoto } from "./market-intelligence-api";
 import { AuthImage, DATE_FMT, DATETIME_FMT } from "./market-intelligence-media";
@@ -37,12 +38,9 @@ export function MarketIntelligenceGallery({
   const [deletingPhoto, setDeletingPhoto] = useState<MarketPhoto | null>(null);
 
   const filteredPhotos = useMemo(() => {
-    const q = photoSearch.trim().toLowerCase();
+    const q = searchKey(photoSearch);
     if (!q) return photos;
-    return photos.filter(
-      (p) =>
-        p.customerName.toLowerCase().includes(q) || p.customerCode.toLowerCase().includes(q),
-    );
+    return photos.filter((p) => searchMatchAny([p.customerName, p.customerCode], q));
   }, [photos, photoSearch]);
 
   const photosByCustomer = useMemo(() => {

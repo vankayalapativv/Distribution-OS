@@ -42,6 +42,21 @@ describe("landingPathFor", () => {
     expect(landingPathFor(null, "suspended")).toBe("/onboarding");
   });
 
+  it("archived enterprise → paused screen (like suspended), NOT a not_registered logout", () => {
+    // A soft-archived tenant keeps its session and sees the "access paused" page,
+    // reversible by the owner's Restore.
+    expect(landingPathFor("SUPER_ADMIN", "archived")).toBe("/onboarding");
+    expect(landingPathFor("MANAGER", "archived")).toBe("/onboarding");
+    expect(landingPathFor(null, "archived")).toBe("/onboarding");
+  });
+
+  it("purged enterprise → clean logout (its users no longer exist)", () => {
+    // In practice unreachable (purge deletes the users), but a defensive fall-through
+    // to a not_registered logout, never the dashboard or the wizard.
+    expect(landingPathFor("SUPER_ADMIN", "purged")).toBe("/api/auth/logout?error=not_registered");
+    expect(landingPathFor(null, "purged")).toBe("/api/auth/logout?error=not_registered");
+  });
+
   it("unknown (transient /onboarding/me failure) → NEVER clears the session", () => {
     // The live bug: a blip must not log an active tenant out. A web role goes to the
     // dashboard (its own guard re-resolves); anyone else to /onboarding. No logout.

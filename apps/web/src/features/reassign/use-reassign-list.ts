@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { searchKey, searchMatchAny } from "@/lib/search";
 import type { ReassignCustomerRow } from "./reassign-api";
 
 /** Search + owner-filter state over the already-loaded customer list (client-side,
@@ -16,15 +17,10 @@ export function useReassignList(customers: ReassignCustomerRow[]) {
   }, [customers]);
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = searchKey(search);
     return customers.filter((c) => {
       if (owner && c.owner?.id !== owner) return false;
-      if (!q) return true;
-      return (
-        c.legalName.toLowerCase().includes(q) ||
-        (c.customerCode ?? "").toLowerCase().includes(q) ||
-        (c.city ?? "").toLowerCase().includes(q)
-      );
+      return searchMatchAny([c.legalName, c.customerCode, c.city], q);
     });
   }, [customers, search, owner]);
 

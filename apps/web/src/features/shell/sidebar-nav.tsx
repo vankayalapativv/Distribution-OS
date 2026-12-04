@@ -1,22 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect } from "react";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { withQueryClient } from "@/components/data-table/query-provider";
 import { buildNavSections, type DashboardRole, type NavKey } from "./dashboard-nav";
 import { useServerPermissions } from "./permissions-context";
 import { useSidebarCollapsed } from "./sidebar-state";
-import { BADGE_REFRESH_EVENT } from "./badge-refresh";
-import { fetchBadgeCounts, invalidateBadgeCounts, type BadgeCountsPayload } from "./badge-fetch";
-
-// The subset of badge counts the sidebar reads — derived from the single source
-// (BadgeCountsPayload) so a new count field can't drift out of sync here.
-type BadgeCounts = Pick<
-  BadgeCountsPayload,
-  "tasksActive" | "alertsOpen" | "ordersNew" | "collectionsNew" | "expenditureClaimsPending"
->;
+import { useBadgeCounts } from "./use-badge-counts";
 
 /**
  * Sidebar with live notification badges. It polls the same-origin
@@ -70,29 +61,9 @@ function SidebarNavInner({
           }))
           .filter((section) => section.items.length > 0);
 
-  const { data, refetch } = useQuery<BadgeCounts>({
-    queryKey: ["badge-counts"],
-    // Shared fetcher: de-duplicates against the sound notifier's poll so the page
-    // hits /api/badge-counts once when both fire together (e.g. on load).
-    queryFn: () => fetchBadgeCounts(),
-    refetchInterval: 60_000,
-    refetchOnWindowFocus: true,
-  });
-
-  // A mutation elsewhere (alert close, task create/status change) fires this
-  // window event so the badge re-pulls its counts immediately, rather than
-  // waiting for the 60s poll — it lives in its own QueryClient, unreachable by
-  // the pages' invalidateQueries.
-  useEffect(() => {
-    // Bypass the short fetch cache so a mutation (alert close, task change) shows
-    // immediately rather than waiting out the TTL window.
-    const onRefresh = () => {
-      invalidateBadgeCounts();
-      void refetch();
-    };
-    window.addEventListener(BADGE_REFRESH_EVENT, onRefresh);
-    return () => window.removeEventListener(BADGE_REFRESH_EVENT, onRefresh);
-  }, [refetch]);
+  // Live badge counts + the BADGE_REFRESH wiring, shared with the settings
+  // avatar so the two chrome islands can't drift apart.
+  const data = useBadgeCounts();
 
   const countFor = (key: NavKey): number => {
     if (!data) return 0;

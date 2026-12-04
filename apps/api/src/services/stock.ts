@@ -10,6 +10,7 @@
 import type { SqlClient } from "../lib/db";
 import { ApiError } from "../lib/errors";
 import { isUniqueViolation, retryOnUniqueViolation } from "../lib/pg-errors";
+import { SEARCH_ALNUM_STRIP, searchKey } from "../lib/pagination";
 import { num, str } from "./orders-shared";
 import {
   balanceStmt,
@@ -152,7 +153,7 @@ async function ensureLots(
 
 /** Catalogue SKUs (product × pack) for pickers and opening-stock entry. */
 export async function listSkus(sql: SqlClient, opts: { search?: string | null; brand?: string | null }) {
-  const search = opts.search?.trim() || null;
+  const search = searchKey(opts.search) || null;
   const brand = opts.brand?.trim() || null;
   // Litres products are one SKU per pack; quantity (piece-sold) products have no
   // packs, so they surface as a single sentinel SKU at pack = 1 (shown as "pcs").
@@ -163,7 +164,7 @@ export async function listSkus(sql: SqlClient, opts: { search?: string | null; b
            (select ps.segment from product_segments ps where ps.product_id = p.id order by ps.segment limit 1) as segment
     from product_packs pp
     join products p on p.id = pp.product_id and p.status = 'active' and p.unit = 'litres'
-    where (${search}::text is null or p.product_name ilike '%' || ${search} || '%')
+    where (${search}::text is null or regexp_replace(lower(coalesce(p.product_name,'')),${SEARCH_ALNUM_STRIP},'','g') ilike '%' || ${search} || '%')
       and (${brand}::text is null or p.brand = ${brand})
     union all
     select p.id as "productId", p.product_name as "productName", p.brand, p.hsn_code as "hsnCode",
@@ -171,7 +172,7 @@ export async function listSkus(sql: SqlClient, opts: { search?: string | null; b
            (select ps.segment from product_segments ps where ps.product_id = p.id order by ps.segment limit 1) as segment
     from products p
     where p.status = 'active' and p.unit = 'quantity'
-      and (${search}::text is null or p.product_name ilike '%' || ${search} || '%')
+      and (${search}::text is null or regexp_replace(lower(coalesce(p.product_name,'')),${SEARCH_ALNUM_STRIP},'','g') ilike '%' || ${search} || '%')
       and (${brand}::text is null or p.brand = ${brand})
     order by "productName", "packSizeLitres"
     limit 500
@@ -200,7 +201,7 @@ export interface BalanceFilters {
  *  every stocked SKU × godown row across the business. */
 export async function listBalances(sql: SqlClient, f: BalanceFilters) {
   const loc = f.locationId?.trim() || null;
-  const search = f.search?.trim() || null;
+  const search = searchKey(f.search) || null;
   const low = f.lowOnly === true;
   const pageSize = Math.min(100, Math.max(1, f.pageSize ?? 50));
   const page = Math.max(1, f.page ?? 1);
@@ -220,7 +221,7 @@ export async function listBalances(sql: SqlClient, f: BalanceFilters) {
         join stock_locations l on l.id = ${loc}::uuid
         left join stock_balances sb
           on sb.location_id = l.id and sb.product_id = pp.product_id and sb.pack_size_litres = pp.pack_size_litres
-        where (${search}::text is null or p.product_name ilike '%' || ${search} || '%')
+        where (${search}::text is null or regexp_replace(lower(coalesce(p.product_name,'')),${SEARCH_ALNUM_STRIP},'','g') ilike '%' || ${search} || '%')
           and (${low} = false or (sb.reorder_level is not null and coalesce(sb.qty_units,0) < sb.reorder_level))
         order by p.product_name, pp.pack_size_litres
         limit ${pageSize} offset ${offset}
@@ -236,7 +237,7 @@ export async function listBalances(sql: SqlClient, f: BalanceFilters) {
         from stock_balances sb
         join stock_locations l on l.id = sb.location_id
         join products p on p.id = sb.product_id
-        where (${search}::text is null or p.product_name ilike '%' || ${search} || '%')
+        where (${search}::text is null or regexp_replace(lower(coalesce(p.product_name,'')),${SEARCH_ALNUM_STRIP},'','g') ilike '%' || ${search} || '%')
           and (${low} = false or (sb.reorder_level is not null and sb.qty_units < sb.reorder_level))
         order by l.name, p.product_name, sb.pack_size_litres
         limit ${pageSize} offset ${offset}

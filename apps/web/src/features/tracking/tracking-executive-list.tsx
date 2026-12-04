@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Search } from "lucide-react";
+import { searchKey, searchMatch } from "@/lib/search";
 import type { TrackedExecutive } from "./tracking-api";
 import { fmtTime, isFresh } from "./tracking-helpers";
 import { TrackingExecutiveRow } from "./tracking-executive-row";
@@ -18,8 +19,8 @@ export function TrackingExecutiveList({
 }) {
   const [query, setQuery] = useState("");
   const selected = executives.find((e) => e.userId === effectiveSelectedUserId) ?? null;
-  const q = query.trim().toLowerCase();
-  const shown = q ? executives.filter((e) => e.name.toLowerCase().includes(q)) : executives;
+  const q = searchKey(query);
+  const shown = q ? executives.filter((e) => searchMatch(e.name, q)) : executives;
 
   return (
     <div className="flex h-full w-[300px] min-h-0 shrink-0 flex-col overflow-hidden rounded-xl border border-border bg-white shadow-sm">

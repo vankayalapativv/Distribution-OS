@@ -22,6 +22,17 @@ export function resolveSort(
 }
 
 /**
+ * THE single definition of the "keep only lowercase letters + digits" character
+ * class, shared by the JS tokenizer below, {@link searchKey}, {@link normalizedCol},
+ * and the tagged-template search predicates (customers/orders/stock) that bind it
+ * as the `regexp_replace` pattern. Change it here and every search box — client
+ * normalization aside — moves together, instead of ~11 hand-copied literals drifting.
+ * It is a Postgres regex class string that is coincidentally also valid JS regex.
+ */
+export const SEARCH_ALNUM_STRIP = "[^a-z0-9]";
+const ALNUM_STRIP_RE = new RegExp(SEARCH_ALNUM_STRIP, "g");
+
+/**
  * Split a free-text search into NORMALIZED tokens: lowercased, with every
  * non-alphanumeric character stripped, empties dropped. So "SUPER 4" → ["super",
  * "4"], "15W_40" → ["15w40"], and a pure "%" or "_" → [] (nothing to match).
@@ -32,8 +43,30 @@ export function searchTokens(search: string | null | undefined): string[] {
   return String(search ?? "")
     .toLowerCase()
     .split(/\s+/)
-    .map((t) => t.replace(/[^a-z0-9]/g, ""))
+    .map((t) => t.replace(ALNUM_STRIP_RE, ""))
     .filter((t) => t.length > 0);
+}
+
+/**
+ * Collapse a free-text search to lowercase alphanumerics only — drops spaces AND
+ * punctuation, so `GL-4`, `gl4`, and `g l 4` all become `gl4`. Returns `""` when
+ * nothing usable is typed (treat as "no search"). Reuses {@link searchTokens} so
+ * the character class is single-sourced, and mirrors the web `searchKey`
+ * (`apps/web/src/lib/search.ts`). Pair it with {@link normalizedCol} on the
+ * column side: `normalizedCol(col) ilike '%' || searchKey(q) || '%'`.
+ */
+export function searchKey(search: string | null | undefined): string {
+  return searchTokens(search).join("");
+}
+
+/**
+ * SQL expression that normalizes a text column to lowercase alphanumerics,
+ * mirroring {@link searchKey} — the column side of a punctuation-insensitive
+ * match. `expr` is a TRUSTED SQL expression built in code (a column/alias),
+ * never client input. The char class comes from {@link SEARCH_ALNUM_STRIP}.
+ */
+export function normalizedCol(expr: string): string {
+  return `regexp_replace(lower(coalesce(${expr},'')),'${SEARCH_ALNUM_STRIP}','','g')`;
 }
 
 /**

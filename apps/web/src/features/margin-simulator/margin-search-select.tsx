@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { ChevronsUpDown } from "lucide-react";
 import { OrderSearchCombobox } from "@/features/orders/order-search-combobox";
+import { searchKey, searchMatchAny } from "@/lib/search";
 
 export interface PickItem {
   value: string;
@@ -37,14 +38,9 @@ export function MarginSearchSelect({
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
 
-  const q = search.trim().toLowerCase();
+  const q = searchKey(search);
   const filtered = useMemo(
-    () =>
-      q
-        ? items.filter(
-            (it) => it.label.toLowerCase().includes(q) || (it.sublabel ?? "").toLowerCase().includes(q),
-          )
-        : items,
+    () => (q ? items.filter((it) => searchMatchAny([it.label, it.sublabel], q)) : items),
     [items, q],
   );
   const selected = items.find((it) => it.value === value);

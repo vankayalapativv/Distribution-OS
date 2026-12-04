@@ -1,11 +1,11 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 import { Menu } from "lucide-react";
 import type { DashboardRole, NavKey } from "./dashboard-nav";
 import { ConnectivityBanner } from "./connectivity-banner";
 import { SidebarNav } from "./sidebar-nav";
+import { SettingsAvatar } from "./settings-avatar";
 import { SoundNotifier } from "./sound-notifier";
 
 /**
@@ -97,12 +97,7 @@ export function DashboardShell({
         <div className="flex items-center gap-3">
           {/* App-wide audio alerts for new orders / collections (client island). */}
           <SoundNotifier />
-          <Link
-            href="/settings"
-            className="flex h-8 w-8 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground transition-opacity hover:opacity-80"
-          >
-            {initials}
-          </Link>
+          <SettingsAvatar initials={initials} />
         </div>
       </header>
 

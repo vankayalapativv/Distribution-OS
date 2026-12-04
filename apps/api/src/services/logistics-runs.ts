@@ -1,5 +1,5 @@
 import type { SqlClient } from "../lib/db";
-import { resolvePage, resolveSort } from "../lib/pagination";
+import { normalizedCol, resolvePage, resolveSort } from "../lib/pagination";
 import {
   dateOf, dateStr, likeOf, num, numOrNull, str, strOrNull,
   type ListParams, type Paged, type Row,
@@ -30,7 +30,7 @@ function runsWhere(filters: ListParams): { whereSql: string; params: unknown[] }
   if (like) {
     params.push(like);
     const p = `$${params.length}`;
-    conds.push(`(u.name ilike ${p} or r.vehicle_number ilike ${p})`);
+    conds.push(`(${normalizedCol("u.name")} ilike ${p} or ${normalizedCol("r.vehicle_number")} ilike ${p})`);
   }
   if (from) { params.push(from); conds.push(`r.run_date >= $${params.length}::date`); }
   if (to) { params.push(to); conds.push(`r.run_date <= $${params.length}::date`); }

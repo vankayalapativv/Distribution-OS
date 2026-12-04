@@ -1,4 +1,4 @@
-import { buildSearchConds, resolvePage, resolveSort } from "../lib/pagination";
+import { SEARCH_ALNUM_STRIP, buildSearchConds, resolvePage, resolveSort } from "../lib/pagination";
 import type { SqlClient } from "../lib/db";
 import type { Role } from "../types";
 
@@ -23,7 +23,7 @@ const ROLE_CODES = new Set<Role>([
 // searchTokens(), so "98765", "jo.hn" and "John Doe" all match sensibly across
 // name/email/phone. A trusted expression (built here, never from client input).
 const SEARCH_BLOB =
-  "regexp_replace(lower(u.name || ' ' || coalesce(u.email,'') || ' ' || coalesce(u.phone,'')), '[^a-z0-9]', '', 'g')";
+  `regexp_replace(lower(u.name || ' ' || coalesce(u.email,'') || ' ' || coalesce(u.phone,'')), '${SEARCH_ALNUM_STRIP}', '', 'g')`;
 
 function str(value: unknown): string {
   return typeof value === "string" ? value : "";

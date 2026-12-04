@@ -21,18 +21,25 @@ export async function listEnterprises(
   sql: SqlClient,
   filter: { status?: string },
 ): Promise<unknown[]> {
-  const status = filter.status ?? null;
+  // `status` may be a single value or a comma-separated set (e.g. the Archived
+  // view asks for "archived,purged"). Empty → no status filter.
+  const statuses = (filter.status ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const hasFilter = statuses.length > 0;
   return sql`
     /* platform_list_enterprises */
     select
       e.id, e.name, e.legal_name as "legalName", e.gstin, e.status,
       e.contact_name as "contactName", e.contact_email as "contactEmail",
       e.created_at as "createdAt", e.approved_at as "approvedAt", e.rejected_reason as "rejectedReason",
+      e.archived_at as "archivedAt", e.purged_at as "purgedAt",
       bc.model as "billingModel", bc.unit_amount_paisa as "unitAmountPaisa", bc.flat_amount_paisa as "flatAmountPaisa",
       coalesce(bc.billing_enforced, false) as "billingEnforced"
     from enterprises e
     left join enterprise_billing_config bc on bc.enterprise_id = e.id
-    where (${status}::text is null or e.status = ${status})
+    where (${hasFilter} = false or e.status = any(${statuses}::text[]))
     order by e.created_at desc
   `;
 }
@@ -368,6 +375,283 @@ export async function setEnterpriseStatus(
   return { status: "active" };
 }
 
+/**
+ * Soft-archive an enterprise (Owner cockpit offboarding, step 1). Reversible:
+ * Restore brings it back to 'active'. An archived enterprise's users are blocked
+ * from signing in (the onboarding/auth gate treats 'archived' like 'suspended')
+ * and it drops out of the cockpit's active lists into the Archived view. Allowed
+ * only from 'active' or 'suspended'; a pending/rejected/already-archived/purged
+ * enterprise is a 409.
+ */
+export async function archiveEnterprise(
+  sql: SqlClient,
+  _ownerId: string,
+  id: string,
+): Promise<{ status: "archived" }> {
+  const [ent] = (await sql`
+    /* platform_archive_load */
+    select status from enterprises where id = ${id} limit 1
+  `) as Array<{ status: string }>;
+  if (!ent) throw new ApiError("NOT_FOUND", "Enterprise not found.", 404);
+  if (ent.status !== "active" && ent.status !== "suspended")
+    throw new ApiError("CONFLICT", "Only an active or suspended enterprise can be archived.", 409);
+  await sql`
+    /* platform_archive */
+    update enterprises
+    set status = 'archived', archived_at = now(), updated_at = now()
+    where id = ${id}
+  `;
+  return { status: "archived" };
+}
+
+/**
+ * Restore a soft-archived enterprise back to 'active' (Owner cockpit offboarding,
+ * undo). Only an 'archived' enterprise can be restored — a purged one is a
+ * tombstone and cannot come back (409).
+ */
+export async function restoreEnterprise(
+  sql: SqlClient,
+  _ownerId: string,
+  id: string,
+): Promise<{ status: "active" }> {
+  const [ent] = (await sql`
+    /* platform_restore_load */
+    select status from enterprises where id = ${id} limit 1
+  `) as Array<{ status: string }>;
+  if (!ent) throw new ApiError("NOT_FOUND", "Enterprise not found.", 404);
+  if (ent.status !== "archived")
+    throw new ApiError("CONFLICT", "Only an archived enterprise can be restored.", 409);
+  await sql`
+    /* platform_restore */
+    update enterprises
+    set status = 'active', archived_at = null, updated_at = now()
+    where id = ${id}
+  `;
+  return { status: "active" };
+}
+
+/**
+ * The enterprise's user accounts (Owner cockpit — Users tab). No password hashes;
+ * each row carries its role codes. Owner client, enterprise_id-qualified (this is
+ * a control-plane read outside RLS).
+ */
+export async function listEnterpriseUsers(sql: SqlClient, id: string): Promise<unknown[]> {
+  return sql`
+    /* platform_enterprise_users */
+    select u.id, u.name, u.email, u.phone, u.status,
+           to_char(u.created_at at time zone 'Asia/Kolkata', 'YYYY-MM-DD') as "createdAt",
+           coalesce(array_agg(r.code order by r.code) filter (where r.code is not null), '{}') as roles
+    from users u
+    left join user_roles ur on ur.user_id = u.id
+    left join roles r on r.id = ur.role_id
+    where u.enterprise_id = ${id}
+    group by u.id, u.name, u.email, u.phone, u.status, u.created_at
+    order by u.name
+  `;
+}
+
+/**
+ * Billing/charge-history tables kept as part of the purge tombstone (plus the
+ * `enterprises` row itself). Everything else tenant-scoped is destroyed. Keep in
+ * sync with the purge guard test's live-schema derivation.
+ */
+export const RETAINED_TENANT_TABLES = [
+  "billing_charges",
+  "billing_payment_events",
+  "enterprise_billing_config",
+  "subscription_invoices",
+] as const;
+
+/**
+ * Every enterprise-scoped table to wipe on purge, in FK-safe order (children
+ * before parents). Derived from the live FK graph 2026-12-04 by longest
+ * dependency depth; the DB-opt-in guard test (`platform-admin-purge-db.test.ts`)
+ * re-derives this from `pg_constraint` and fails if the list stops being
+ * exhaustive (new tenant table) or FK-safe (reordered dependency). Billing
+ * tables above are deliberately absent. Deletes run inside one transaction.
+ */
+export const PURGE_TABLES_IN_ORDER = [
+  // depth 5 — leaf-most children
+  "delivery_photos",
+  "sales_return_items",
+  // depth 4
+  "sales_returns",
+  "alerts",
+  "invoice_items",
+  "invoice_line_allocations",
+  "collection_allocations",
+  "delivery_run_stops",
+  "se_notifications",
+  // depth 3
+  "market_note_items",
+  "stock_adjustment_items",
+  "payment_proofs",
+  "invoices",
+  "stock_movements",
+  "task_comments",
+  "order_items",
+  "customer_followups",
+  "goods_receipt_items",
+  "task_attachments",
+  "stock_transfer_items",
+  // depth 2
+  "customer_dues_state",
+  "beat_customer_days",
+  "beat_plan_stops",
+  "collections",
+  "customer_notes",
+  "customer_opening_balances",
+  "customer_photos",
+  "customer_reassignments",
+  "error_events",
+  "executive_latest_locations",
+  "expenditures",
+  "goods_receipts",
+  "gps_points",
+  "market_notes",
+  "opening_stock_items",
+  "orders",
+  "se_segment_targets",
+  "stock_adjustments",
+  "stock_balances",
+  "stock_lots",
+  "stock_transfers",
+  "tasks",
+  "tracking_customer_dwell_events",
+  "tracking_device_heartbeats",
+  "visits",
+  // depth 1
+  "beat_plans",
+  "web_push_subscriptions",
+  "expenditure_categories",
+  "section_seen",
+  "error_groups",
+  "product_packs",
+  "product_segments",
+  "customers",
+  "push_tokens",
+  "attendance",
+  "user_roles",
+  "stock_locations",
+  "se_incentives",
+  "delivery_runs",
+  "audit_logs",
+  "se_targets",
+  "margin_simulations",
+  "gps_tracking_sessions",
+  // depth 0 — roots (incl. users, which auth login ids are gathered from first)
+  "brands",
+  "enterprise_mcp_config",
+  "dues_bands",
+  "users",
+  "reimbursement_payables",
+  "stock_reorder_state",
+  "invoice_series",
+  "system_settings",
+  "products",
+] as const;
+
+/** Every enterprise-scoped table (purge set + retained billing set) — the full
+ *  tenant surface. Used by the offboarding export to dump one sheet per table.
+ *  The purge guard test's exhaustiveness check keeps both lists complete. */
+export const ALL_TENANT_TABLES: readonly string[] = [...RETAINED_TENANT_TABLES, ...PURGE_TABLES_IN_ORDER]
+  .slice()
+  .sort();
+
+/** Side effects the purge delegates to its caller (route wires the real env). */
+export interface PurgeEffects {
+  /** Delete the given R2 object keys (uploaded photos / bills / receipts). */
+  deleteR2Keys: (keys: string[]) => Promise<void>;
+  /** Delete the given Neon Auth login accounts (users.app_login_id). */
+  deleteAuthUsers: (loginIds: string[]) => Promise<void>;
+}
+
+/**
+ * Permanently purge an archived enterprise (Owner cockpit offboarding, step 2 —
+ * irreversible). Guards: the enterprise must be 'archived' (409 otherwise — you
+ * archive first, which already blocks logins), and the caller must type the exact
+ * company name (422 otherwise). Then, in order:
+ *   1. gather R2 object keys + Neon Auth login ids BEFORE wiping the rows holding
+ *      them;
+ *   2. destroy those external artifacts via the injected effects (if either
+ *      throws, the DB is untouched and the purge is retryable);
+ *   3. wipe every tenant row in one FK-safe transaction and set the `enterprises`
+ *      tombstone (status='purged'). Billing/charge history is retained.
+ */
+export async function purgeEnterprise(
+  sql: SqlClient,
+  _ownerId: string,
+  id: string,
+  confirmName: string,
+  effects: PurgeEffects,
+): Promise<{
+  status: "purged";
+  r2Deleted: number;
+  authDeleted: number;
+  tablesPurged: number;
+  /** The Neon Auth login ids whose `users` rows were wiped — the caller (web BFF,
+   *  which holds the Neon Auth admin session) removes these login accounts. */
+  purgedLoginIds: string[];
+}> {
+  const [ent] = (await sql`
+    /* platform_purge_load */
+    select name, status from enterprises where id = ${id} limit 1
+  `) as Array<{ name: string; status: string }>;
+  if (!ent) throw new ApiError("NOT_FOUND", "Enterprise not found.", 404);
+  if (ent.status !== "archived")
+    throw new ApiError("CONFLICT", "Only an archived enterprise can be purged. Archive it first.", 409);
+  if (confirmName.trim() !== (ent.name ?? "").trim())
+    throw new ApiError("VALIDATION", "Type the exact company name to confirm the purge.", 422);
+
+  // 1. Gather external references while the rows that hold them still exist.
+  const keyRows = (await sql`
+    /* platform_purge_r2_keys */
+    select k from (
+      select file_key as k     from customer_photos  where enterprise_id = ${id}
+      union all select file_key from delivery_photos  where enterprise_id = ${id}
+      union all select file_key from task_attachments where enterprise_id = ${id}
+      union all select bill_file_key from expenditures where enterprise_id = ${id}
+      union all select file_url from payment_proofs    where enterprise_id = ${id}
+      union all select proof_url from sales_returns     where enterprise_id = ${id}
+    ) q
+    where k is not null and k <> ''
+  `) as Array<{ k: string }>;
+  const r2Keys = keyRows.map((r) => r.k);
+
+  const loginRows = (await sql`
+    /* platform_purge_logins */
+    select app_login_id as "loginId" from users
+    where enterprise_id = ${id} and app_login_id is not null
+  `) as Array<{ loginId: string }>;
+  const loginIds = loginRows.map((r) => r.loginId);
+
+  // 2. Destroy external artifacts first (best-effort, retryable on failure).
+  if (r2Keys.length) await effects.deleteR2Keys(r2Keys);
+  if (loginIds.length) await effects.deleteAuthUsers(loginIds);
+
+  // 3. Wipe tenant rows (FK-safe order) + tombstone, atomically.
+  await sql.transaction([
+    ...PURGE_TABLES_IN_ORDER.map(
+      (t) => sql`/* platform_purge_del */ delete from ${sql.unsafe(t)} where enterprise_id = ${id}`,
+    ),
+    sql`
+      /* platform_purge_tombstone */
+      update enterprises
+      set status = 'purged', purged_at = now(),
+          archived_at = coalesce(archived_at, now()), updated_at = now()
+      where id = ${id}
+    `,
+  ]);
+
+  return {
+    status: "purged",
+    r2Deleted: r2Keys.length,
+    authDeleted: loginIds.length,
+    tablesPurged: PURGE_TABLES_IN_ORDER.length,
+    purgedLoginIds: loginIds,
+  };
+}
+
 /** Editable enterprise profile (company details collected at onboarding). An
  *  omitted (undefined) field is left unchanged. */
 export interface EnterpriseProfileInput {
@@ -583,11 +867,12 @@ export async function updateEnterpriseDuesBands(
 export async function listEnterpriseCharges(sql: SqlClient, id: string): Promise<unknown[]> {
   return sql`
     /* platform_enterprise_charges */
-    select id, period_start as "periodStart", period_end as "periodEnd", seats,
-           amount_paisa as "amountPaisa", status,
-           razorpay_order_id as "razorpayOrderId", razorpay_payment_id as "razorpayPaymentId",
-           to_char(paid_at at time zone 'Asia/Kolkata', 'YYYY-MM-DD') as "paidAt"
-    from billing_charges where enterprise_id = ${id}
-    order by period_start desc
+    select bc.id, bc.period_start as "periodStart", bc.period_end as "periodEnd", bc.seats,
+           bc.amount_paisa as "amountPaisa", bc.status,
+           bc.razorpay_order_id as "razorpayOrderId", bc.razorpay_payment_id as "razorpayPaymentId",
+           to_char(bc.paid_at at time zone 'Asia/Kolkata', 'YYYY-MM-DD') as "paidAt",
+           exists (select 1 from subscription_invoices si where si.charge_id = bc.id) as "hasInvoice"
+    from billing_charges bc where bc.enterprise_id = ${id}
+    order by bc.period_start desc
   `;
 }

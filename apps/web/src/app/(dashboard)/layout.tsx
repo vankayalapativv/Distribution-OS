@@ -48,8 +48,8 @@ export default async function DashboardLayout({
     getOnboardingState(),
     loadBillingAccess(),
   ]);
-  if (onboardingState === "suspended") {
-    return <OnboardingStatus state="suspended" />;
+  if (onboardingState === "suspended" || onboardingState === "archived") {
+    return <OnboardingStatus state={onboardingState} />;
   }
 
   // Hard block: render only the payment screen (no app, no data fetch, no 402).

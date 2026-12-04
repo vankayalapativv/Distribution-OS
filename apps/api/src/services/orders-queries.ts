@@ -6,7 +6,7 @@
 import { ApiError } from "../lib/errors";
 import type { SqlClient } from "../lib/db";
 import type { Role } from "../types";
-import { resolvePage, resolveSort } from "../lib/pagination";
+import { SEARCH_ALNUM_STRIP, normalizedCol, resolvePage, resolveSort, searchKey } from "../lib/pagination";
 import {
   type OrderContext,
   type ListOrdersFilters,
@@ -151,6 +151,8 @@ export async function listOrders(
   context: OrderContext,
   filters: ListOrdersFilters = {},
 ) {
+  // Punctuation/space-insensitive search (both sides collapsed to alphanumerics).
+  const q = searchKey(filters.search);
   const rows = await sql`
     /* list_orders */
     select
@@ -235,9 +237,9 @@ export async function listOrders(
       and (${filters.salesExecutiveId ?? null}::text is null or o.sales_executive_id = ${filters.salesExecutiveId ?? null}::uuid)
       and (${filters.dateFrom ?? null}::text is null or o.order_date >= ${filters.dateFrom ?? null}::date)
       and (${filters.dateTo ?? null}::text is null or o.order_date <= ${filters.dateTo ?? null}::date)
-      and (${filters.search ?? null}::text is null
-           or o.order_code ilike ${"%" + (filters.search ?? "") + "%"}
-           or c.legal_name ilike ${"%" + (filters.search ?? "") + "%"})
+      and (${q || null}::text is null
+           or regexp_replace(lower(coalesce(o.order_code,'')),${SEARCH_ALNUM_STRIP},'','g') ilike '%' || ${q} || '%'
+           or regexp_replace(lower(coalesce(c.legal_name,'')),${SEARCH_ALNUM_STRIP},'','g') ilike '%' || ${q} || '%')
     order by o.created_at desc
     limit 200
   `;
@@ -273,7 +275,12 @@ export async function listOrdersPaged(
   if (dateFrom) add((p) => `o.order_date >= ${p}::date`, dateFrom);
   const dateTo = (opts.dateTo ?? "").trim();
   if (dateTo) add((p) => `o.order_date <= ${p}::date`, dateTo);
-  const search = (opts.search ?? "").trim();
+  // Punctuation/space-insensitive: query + columns collapsed to alphanumerics.
+  // Phone is matched through the SAME normalizedCol rule as the other columns
+  // (and as customers/invoices), not a separate digits-only branch — searchKey
+  // already drops the spaces/`+` so "99597 14221" and "+91 99597 14221" collapse
+  // to "9959714221", which is a substring of the stored "+919959714221".
+  const search = searchKey(opts.search);
   if (search) {
     // One box, matched (OR) across every field the client asked for: ORD id,
     // invoice number, customer name, city, sales-exec name and phone. `$N` can be
@@ -281,22 +288,16 @@ export async function listOrdersPaged(
     params.push(`%${search}%`);
     const p = `$${params.length}`;
     const parts = [
-      `o.order_code ilike ${p}`,
-      `c.legal_name ilike ${p}`,
-      `c.address_city ilike ${p}`,
-      `se.name ilike ${p}`,
+      `${normalizedCol("o.order_code")} ilike ${p}`,
+      `${normalizedCol("c.legal_name")} ilike ${p}`,
+      `${normalizedCol("c.address_city")} ilike ${p}`,
+      `${normalizedCol("c.phone")} ilike ${p}`,
+      `${normalizedCol("se.name")} ilike ${p}`,
       `exists (select 1 from invoices iv
-                where iv.order_id = o.id
-                  and iv.approval_status <> 'rejected' and iv.doc_status <> 'cancelled'
-                  and iv.invoice_number ilike ${p})`,
+              where iv.order_id = o.id
+                and iv.approval_status <> 'rejected' and iv.doc_status <> 'cancelled'
+                and ${normalizedCol("iv.invoice_number")} ilike ${p})`,
     ];
-    // Phone: compare digits-only on both sides so "99597 14221", "9959714221"
-    // and "+91 99597 14221" all match the stored "+919959714221".
-    const digits = search.replace(/\D/g, "");
-    if (digits) {
-      params.push(`%${digits}%`);
-      parts.push(`regexp_replace(c.phone, '[^0-9]', '', 'g') ilike $${params.length}`);
-    }
     conds.push(`(${parts.join(" or ")})`);
   }
   // Fulfillment filter. "cancelled" is an order-status bucket; the ladder stages

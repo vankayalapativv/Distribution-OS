@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { errorMessage, type ActionConfig } from "@/lib/api-client";
+import { searchKey, searchMatchAny } from "@/lib/search";
 import { downloadMarginXlsx } from "./margin-export";
 import { MarginEntryDialog } from "./margin-entry-dialog";
 import { MarginRow } from "./margin-row";
@@ -21,14 +22,9 @@ const PAGE_SIZE = 10;
 /** Shared search filter (product name or pack size) — used by both the rows and
  *  the pager so their view of "how many match" can never drift apart. */
 function filterSims(all: MarginSim[], q: string): MarginSim[] {
-  const query = q.trim().toLowerCase();
+  const query = searchKey(q);
   if (!query) return all;
-  return all.filter(
-    (r) =>
-      r.productName.toLowerCase().includes(query) ||
-      String(r.packSize).includes(query) ||
-      `${r.packSize} l`.includes(query),
-  );
+  return all.filter((r) => searchMatchAny([r.productName, String(r.packSize), `${r.packSize} l`], query));
 }
 
 /**

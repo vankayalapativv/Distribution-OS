@@ -1,6 +1,7 @@
 // Shared coercion + filter helpers for the logistics read views. Neon returns
 // PostgreSQL `date`/`timestamptz` as JS Date and numerics as strings, so every
 // value is normalised here before it leaves the service layer.
+import { searchKey } from "../lib/pagination";
 
 export type Row = Record<string, unknown>;
 
@@ -26,10 +27,11 @@ export function numOrNull(v: unknown): number | null {
   return v == null ? null : Number(v);
 }
 
-/** `%q%` for ILIKE, or null when the query is blank. */
+/** `%<alphanumeric key>%` for a punctuation/space-insensitive ILIKE (pair with
+ *  `normalizedCol` on the column side), or null when the query has no letters/digits. */
 export function likeOf(q?: string | null): string | null {
-  const t = (q ?? "").trim();
-  return t.length > 0 ? `%${t}%` : null;
+  const key = searchKey(q);
+  return key.length > 0 ? `%${key}%` : null;
 }
 /** A safe YYYY-MM-DD date filter, or null when absent/malformed. */
 export function dateOf(d?: string | null): string | null {

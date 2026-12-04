@@ -13,7 +13,15 @@ import { isUniqueViolation } from "../lib/pg-errors";
 import { validateDuesBands } from "./dues";
 import type { SqlClient } from "../lib/db";
 
-export type OnboardingState = "no_account" | "draft" | "pending" | "active" | "rejected" | "suspended";
+export type OnboardingState =
+  | "no_account"
+  | "draft"
+  | "pending"
+  | "active"
+  | "rejected"
+  | "suspended"
+  | "archived"
+  | "purged";
 
 interface UserRow {
   id: string;

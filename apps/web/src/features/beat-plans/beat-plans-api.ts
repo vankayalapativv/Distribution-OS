@@ -3,6 +3,7 @@
  * A customer sits on one weekday (1=Mon … 6=Sat) of an SE's recurring beat,
  * or `weekday: null` = unassigned.
  */
+import { searchKey, searchMatchAny } from "@/lib/search";
 
 export interface BeatCustomer {
   customerId: string;
@@ -20,11 +21,7 @@ export interface BeatCustomer {
 /** Client-side "contains" search across the fields a user might type into the
  *  Add dialog: legal name, customer (trade) name, phone, city, and code. */
 export function matchesQuery(c: BeatCustomer, query: string): boolean {
-  const needle = query.trim().toLowerCase();
-  if (!needle) return true;
-  return [c.legalName, c.tradeName, c.phone, c.city, c.customerCode].some((f) =>
-    (f ?? "").toLowerCase().includes(needle),
-  );
+  return searchMatchAny([c.legalName, c.tradeName, c.phone, c.city, c.customerCode], searchKey(query));
 }
 
 export interface BeatExecutive {

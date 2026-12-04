@@ -3,6 +3,7 @@
 import { useState, type ReactNode } from "react";
 import { ChevronsUpDown } from "lucide-react";
 import { SearchCombobox } from "@/components/ui/search-combobox";
+import { searchKey } from "@/lib/search";
 
 /**
  * The canonical single-field searchable select: type to filter, panel rendered
@@ -50,18 +51,19 @@ export function SearchSelect<T>({
 }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
-  const q = search.trim().toLowerCase();
-  // Match on substring, but rank items that START WITH the query ahead of ones
-  // that merely contain it — so typing "m" shows "Mancherial" before "Bayyaram".
-  // Array.sort is stable (ES2019+), so each group keeps its original order.
+  // Match on letters + numbers only, so punctuation/spaces in the query or the
+  // label never break a hit ("gl4" finds "GL-4"). Rank items that START WITH the
+  // query ahead of ones that merely contain it — so typing "m" shows "Mancherial"
+  // before "Bayyaram". Array.sort is stable (ES2019+), so each group keeps order.
+  // Each item's key is computed ONCE (not re-derived inside the comparator, which
+  // would re-run searchKey O(n·log n) times per keystroke).
+  const q = searchKey(search);
   const filtered = q
     ? items
-        .filter((it) => getLabel(it).toLowerCase().includes(q))
-        .sort(
-          (a, b) =>
-            Number(getLabel(b).toLowerCase().startsWith(q)) -
-            Number(getLabel(a).toLowerCase().startsWith(q)),
-        )
+        .map((it) => ({ it, key: searchKey(getLabel(it)) }))
+        .filter(({ key }) => key.includes(q))
+        .sort((a, b) => Number(b.key.startsWith(q)) - Number(a.key.startsWith(q)))
+        .map(({ it }) => it)
     : items;
   const selected = items.find((it) => getKey(it) === valueKey);
 

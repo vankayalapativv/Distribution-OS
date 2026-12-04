@@ -1,7 +1,7 @@
 import { ApiError } from "../lib/errors";
 import type { SqlClient } from "../lib/db";
 import { isUniqueViolation, retryOnUniqueViolation } from "../lib/pg-errors";
-import { resolvePage, resolveSort } from "../lib/pagination";
+import { SEARCH_ALNUM_STRIP, normalizedCol, resolvePage, resolveSort, searchKey } from "../lib/pagination";
 import {
   type CustomerContext,
   type CreateCustomerInput,
@@ -41,6 +41,9 @@ export async function listCustomers(
   // wire carries only what the A–Z list row renders — not ~21 detail-only columns
   // (incl. PAN/Aadhaar/GST). Same WHERE/ORDER as the full list.
   if (filters.directory) {
+    // Punctuation/space-insensitive search: both the query and each column are
+    // collapsed to lowercase alphanumerics, so "gl4" matches "GL-4".
+    const q = searchKey(filters.search);
     const rows = await sql`
       /* list_customers_directory */
       select
@@ -57,11 +60,11 @@ export async function listCustomers(
       where (${filters.status ?? null}::text is null or c.status = ${filters.status ?? null})
         and (${creatorScope(context)}::uuid is null or c.created_by = ${creatorScope(context)}::uuid)
         and (${filters.since ?? null}::text is null or c.updated_at > ${filters.since ?? null}::timestamptz)
-        and (${filters.search ?? null}::text is null
-             or c.legal_name ilike ${"%" + (filters.search ?? "") + "%"}
-             or c.trade_name ilike ${"%" + (filters.search ?? "") + "%"}
-             or c.phone ilike ${"%" + (filters.search ?? "") + "%"}
-             or c.address_city ilike ${"%" + (filters.search ?? "") + "%"})
+        and (${q || null}::text is null
+             or regexp_replace(lower(coalesce(c.legal_name,'')),${SEARCH_ALNUM_STRIP},'','g') ilike '%' || ${q} || '%'
+             or regexp_replace(lower(coalesce(c.trade_name,'')),${SEARCH_ALNUM_STRIP},'','g') ilike '%' || ${q} || '%'
+             or regexp_replace(lower(coalesce(c.phone,'')),${SEARCH_ALNUM_STRIP},'','g') ilike '%' || ${q} || '%'
+             or regexp_replace(lower(coalesce(c.address_city,'')),${SEARCH_ALNUM_STRIP},'','g') ilike '%' || ${q} || '%')
       order by c.created_at desc, c.legal_name
       limit 5000
     `;
@@ -77,6 +80,7 @@ export async function listCustomers(
       longitude: nullableNumberValue(r.longitude),
     }));
   }
+  const q = searchKey(filters.search);
   const rows = await sql`
     /* list_customers */
     select
@@ -115,11 +119,11 @@ export async function listCustomers(
       and (${creatorScope(context)}::uuid is null or c.created_by = ${creatorScope(context)}::uuid)
       and (${filters.customerGrade ?? null}::text is null or c.customer_grade = ${filters.customerGrade ?? null})
       and (${filters.since ?? null}::text is null or c.updated_at > ${filters.since ?? null}::timestamptz)
-      and (${filters.search ?? null}::text is null
-           or c.legal_name ilike ${"%" + (filters.search ?? "") + "%"}
-           or c.trade_name ilike ${"%" + (filters.search ?? "") + "%"}
-           or c.phone ilike ${"%" + (filters.search ?? "") + "%"}
-           or c.address_city ilike ${"%" + (filters.search ?? "") + "%"})
+      and (${q || null}::text is null
+           or regexp_replace(lower(coalesce(c.legal_name,'')),${SEARCH_ALNUM_STRIP},'','g') ilike '%' || ${q} || '%'
+           or regexp_replace(lower(coalesce(c.trade_name,'')),${SEARCH_ALNUM_STRIP},'','g') ilike '%' || ${q} || '%'
+           or regexp_replace(lower(coalesce(c.phone,'')),${SEARCH_ALNUM_STRIP},'','g') ilike '%' || ${q} || '%'
+           or regexp_replace(lower(coalesce(c.address_city,'')),${SEARCH_ALNUM_STRIP},'','g') ilike '%' || ${q} || '%')
     order by c.created_at desc, c.legal_name
     -- This backs the mobile CONTACTS directory (full A–Z list + client-side
     -- search + offline cache), so it must return the caller's COMPLETE scoped
@@ -262,12 +266,12 @@ export async function listCustomersPaged(
     params.push(scope);
     conds.push(`c.created_by = $${params.length}::uuid`);
   }
-  const search = (opts.search ?? "").trim();
+  const search = searchKey(opts.search);
   if (search) {
     params.push(`%${search}%`);
     const p = `$${params.length}`;
     conds.push(
-      `(c.legal_name ilike ${p} or c.trade_name ilike ${p} or c.customer_code ilike ${p} or c.phone ilike ${p} or c.alternative_phone ilike ${p})`,
+      `(${normalizedCol("c.legal_name")} ilike ${p} or ${normalizedCol("c.trade_name")} ilike ${p} or ${normalizedCol("c.customer_code")} ilike ${p} or ${normalizedCol("c.phone")} ilike ${p} or ${normalizedCol("c.alternative_phone")} ilike ${p})`,
     );
   }
   const city = (opts.city ?? "").trim();

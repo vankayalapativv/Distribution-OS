@@ -27,12 +27,27 @@ export async function POST(request: Request): Promise<NextResponse> {
     return NextResponse.json({ error: signIn.error ?? "Invalid email or password." }, { status: 401 });
   }
 
+  // Sign-in succeeded; now confirm the account is a platform owner by calling a
+  // platform route. Distinguish the owner gate rejecting the caller (401/403 →
+  // "not an owner") from an upstream failure (token mint, 5xx, network): the
+  // latter must NOT masquerade as a permission denial, or a transient API error
+  // reads as "this account isn't an owner" and sends everyone chasing auth.
   const jwt = await neonJwtFromSession(signIn.session);
-  const check = jwt
-    ? await serverApiFetch("/platform/enterprises", { cache: "no-store", headers: { Authorization: `Bearer ${jwt}` } })
-    : null;
-  if (!check || !check.ok) {
+  if (!jwt) {
+    return NextResponse.json({ error: "Could not complete sign-in. Please try again." }, { status: 502 });
+  }
+  const check = await serverApiFetch("/platform/enterprises", {
+    cache: "no-store",
+    headers: { Authorization: `Bearer ${jwt}` },
+  }).catch(() => null);
+  if (!check) {
+    return NextResponse.json({ error: "Sign-in service is unavailable. Please try again." }, { status: 502 });
+  }
+  if (check.status === 401 || check.status === 403) {
     return NextResponse.json({ error: "This account is not a platform owner." }, { status: 403 });
+  }
+  if (!check.ok) {
+    return NextResponse.json({ error: "Sign-in service is unavailable. Please try again." }, { status: 502 });
   }
 
   const response = NextResponse.json({ ok: true });

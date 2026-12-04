@@ -1,7 +1,7 @@
 import type { R2Bucket } from "@cloudflare/workers-types";
 import type { SqlClient } from "../lib/db";
 import { ApiError } from "../lib/errors";
-import { resolvePage, resolveSort } from "../lib/pagination";
+import { normalizedCol, resolvePage, resolveSort, searchKey } from "../lib/pagination";
 
 type Row = Record<string, unknown>;
 
@@ -44,8 +44,8 @@ export interface Paged<T> {
 }
 
 function likeOf(q?: string | null): string | null {
-  const t = (q ?? "").trim();
-  return t.length > 0 ? `%${t}%` : null;
+  const key = searchKey(q);
+  return key.length > 0 ? `%${key}%` : null;
 }
 function dateOf(d?: string | null): string | null {
   const t = (d ?? "").trim();
@@ -66,7 +66,7 @@ function buildWhere(filters: ListParams): { whereSql: string; params: unknown[] 
   if (like) {
     params.push(like);
     const p = `$${params.length}`;
-    conds.push(`(c.legal_name ilike ${p} or c.customer_code ilike ${p})`);
+    conds.push(`(${normalizedCol("c.legal_name")} ilike ${p} or ${normalizedCol("c.customer_code")} ilike ${p})`);
   }
   if (from) {
     params.push(from);

@@ -14,6 +14,7 @@
   "dependencies": {
     "@distribution-os/shared": "workspace:*",
     "@neondatabase/serverless": "^1.1.0",
+    "fflate": "^0.8.3",
     "hono": "^4.13.8",
     "jspdf": "4.2.1",
     "jspdf-autotable": "5.0.8",

@@ -9,6 +9,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
+import { searchKey, searchMatch } from "@/lib/search";
 import type { ConfigurableRole, PermissionCatalogEntry } from "./permissions-api";
 import { PermissionSwitch } from "./permission-switch";
 import {
@@ -43,10 +44,10 @@ export function RolePanel({
   const { added, removed } = diffCounts(map, base, catalog);
 
   const groups = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = searchKey(query);
     const byGroup = new Map<string, PermissionCatalogEntry[]>();
     for (const e of catalog) {
-      if (q && !e.label.toLowerCase().includes(q)) continue;
+      if (!searchMatch(e.label, q)) continue;
       const list = byGroup.get(e.group) ?? [];
       list.push(e);
       byGroup.set(e.group, list);

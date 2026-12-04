@@ -1,5 +1,6 @@
 "use client";
 
+import { searchKey, searchMatch } from "@/lib/search";
 import type { Product } from "./orders-api";
 import type { LineItemDraft } from "./orders-create-helpers";
 import { OrderSearchCombobox } from "./order-search-combobox";
@@ -31,12 +32,11 @@ export function OrderOilProductCombobox({
   onSelectProduct,
   onProductSearchChange,
 }: OrderOilProductComboboxProps) {
-  const query = search.toLowerCase();
+  const query = searchKey(search);
   const filteredProducts = products.filter((p) => {
     const matchesBrand = !item.brand || p.brand === item.brand;
     const matchesSeg = !item.segment || p.segments.includes(item.segment);
-    const matchesQuery = !query || p.productName.toLowerCase().includes(query);
-    return matchesBrand && matchesSeg && matchesQuery;
+    return matchesBrand && matchesSeg && searchMatch(p.productName, query);
   });
 
   return (

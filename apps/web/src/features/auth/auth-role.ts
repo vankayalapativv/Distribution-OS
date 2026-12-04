@@ -99,6 +99,14 @@ export type OnboardingState =
   // state end-to-end so a suspended tenant sees a clear "account suspended" screen
   // instead of being logged out with `?error=not_registered`.
   | "suspended"
+  // The enterprise has been soft-archived by the platform owner (offboarding,
+  // step 1). Reversible (Restore). Like "suspended" it blocks the app and shows a
+  // clear "access paused" screen — data is retained until a later purge.
+  | "archived"
+  // The enterprise has been permanently purged (offboarding, step 2). Its users
+  // were deleted, so in practice the login gate never resolves to this — handled
+  // only for type-completeness (falls through to a clean logout).
+  | "purged"
   // Sentinel: we could NOT determine the state (network blip / 5xx / token hiccup),
   // as distinct from a genuine 200 "no_account". Never clears the session — an
   // active tenant must not be logged out by a transient failure.
@@ -152,7 +160,13 @@ export function landingPathFor(role: AppRole | null, state: OnboardingState): st
   }
   // A signup account with a users row but no enterprise yet — resume the wizard or
   // show its submitted / rejected / suspended status. All render under /onboarding.
-  if (state === "draft" || state === "pending" || state === "rejected" || state === "suspended") {
+  if (
+    state === "draft" ||
+    state === "pending" ||
+    state === "rejected" ||
+    state === "suspended" ||
+    state === "archived"
+  ) {
     return "/onboarding";
   }
   // "unknown": a transient failure — do NOT clear the session. A web role goes to

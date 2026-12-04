@@ -1,6 +1,6 @@
 import type { SqlClient } from "../lib/db";
 import { ApiError } from "../lib/errors";
-import { resolveSort } from "../lib/pagination";
+import { normalizedCol, resolveSort, searchKey } from "../lib/pagination";
 
 type Row = Record<string, unknown>;
 
@@ -163,7 +163,8 @@ const INVOICE_SORTS: Record<string, string> = {
 
 export async function listInvoices(sql: SqlClient, filters: ListInvoicesFilters) {
   const offset = (filters.page - 1) * filters.pageSize;
-  const like = filters.q ? `%${filters.q}%` : null;
+  const key = searchKey(filters.q);
+  const like = key ? `%${key}%` : null;
   const s = resolveSort(filters.sort, filters.dir, INVOICE_SORTS, "invoiceDate");
 
   const rows = (await sql.query(
@@ -196,7 +197,7 @@ export async function listInvoices(sql: SqlClient, filters: ListInvoicesFilters)
     join customers c on c.id = i.customer_id
     left join orders o on o.id = i.order_id
     left join users u on u.id = i.sales_executive_id
-    where ($1::text is null or i.invoice_number ilike $1 or c.legal_name ilike $1 or i.party_phone ilike $1)
+    where ($1::text is null or ${normalizedCol("i.invoice_number")} ilike $1 or ${normalizedCol("c.legal_name")} ilike $1 or ${normalizedCol("i.party_phone")} ilike $1)
       and ($2::uuid is null or i.customer_id = $2::uuid)
     order by ${s.expr} ${s.dir} nulls last, i.created_at desc
     limit $3 offset $4`,

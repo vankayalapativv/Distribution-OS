@@ -12,11 +12,16 @@ import {
 } from "../lib/request-body";
 import {
   approveEnterprise,
+  archiveEnterprise,
   getEnterpriseDetail,
   listEnterprises,
   listEnterpriseCharges,
+  listEnterpriseUsers,
+  purgeEnterprise,
   rejectEnterprise,
   resolvePlatformOwner,
+  restoreEnterprise,
+  type PurgeEffects,
   setEnterpriseEnforcement,
   setEnterpriseStatus,
   updateEnterpriseDuesBands,
@@ -29,8 +34,13 @@ import {
   type DuesBandInput,
   type GodownInput,
 } from "../services/platform-admin";
+import { exportEnterprise } from "../services/platform-export";
+import { getOwnerInvoiceKey, saveSubscriptionInvoice } from "../services/subscription-invoices";
+import { R2_STORAGE_CLASS } from "../lib/r2";
 import { ApiError } from "../lib/errors";
 import type { ApiEnv } from "../types";
+
+const MAX_INVOICE_BYTES = 10 * 1024 * 1024;
 
 /**
  * Platform-owner cockpit API (the `admin.` surface). Every handler verifies the
@@ -165,6 +175,98 @@ export const platformAdminRoutes = new Hono<ApiEnv>()
     const sql = getOwnerSqlClient(c);
     await resolvePlatformOwner(sql, externalUserId);
     return c.json(success(c, { charges: await listEnterpriseCharges(sql, c.req.param("id")) }));
+  })
+  .get("/enterprises/:id/users", async (c) => {
+    const { externalUserId } = requireNeonIdentity(c);
+    const sql = getOwnerSqlClient(c);
+    await resolvePlatformOwner(sql, externalUserId);
+    return c.json(success(c, { users: await listEnterpriseUsers(sql, c.req.param("id")) }));
+  })
+  .get("/enterprises/:id/export", async (c) => {
+    const { externalUserId } = requireNeonIdentity(c);
+    const sql = getOwnerSqlClient(c);
+    await resolvePlatformOwner(sql, externalUserId);
+    const { bytes, fileName } = await exportEnterprise(sql, c.req.param("id"), c.env.PHOTOS);
+    const body = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+    return new Response(body, {
+      headers: {
+        "Content-Type": "application/zip",
+        "Content-Disposition": `attachment; filename="${fileName}"`,
+      },
+    });
+  })
+  .post("/enterprises/:id/archive", async (c) => {
+    const { externalUserId } = requireNeonIdentity(c);
+    const sql = getOwnerSqlClient(c);
+    const ownerId = await resolvePlatformOwner(sql, externalUserId);
+    const result = await archiveEnterprise(sql, ownerId, c.req.param("id"));
+    return c.json(success(c, result));
+  })
+  .post("/enterprises/:id/restore", async (c) => {
+    const { externalUserId } = requireNeonIdentity(c);
+    const sql = getOwnerSqlClient(c);
+    const ownerId = await resolvePlatformOwner(sql, externalUserId);
+    const result = await restoreEnterprise(sql, ownerId, c.req.param("id"));
+    return c.json(success(c, result));
+  })
+  .post("/enterprises/:id/purge", async (c) => {
+    const { externalUserId } = requireNeonIdentity(c);
+    const sql = getOwnerSqlClient(c);
+    const ownerId = await resolvePlatformOwner(sql, externalUserId);
+    const body = await readJsonObject(c);
+    const confirmName = requiredString(body, "confirmName");
+    const bucket = c.env.PHOTOS;
+    const effects: PurgeEffects = {
+      // Real R2 cleanup (binding present). Chunked — R2 delete takes ≤1000 keys.
+      deleteR2Keys: async (keys) => {
+        if (!bucket) return;
+        for (let i = 0; i < keys.length; i += 1000) await bucket.delete(keys.slice(i, i + 1000));
+      },
+      // Neon Auth login removal is the web BFF's job (it holds the admin session);
+      // the service returns `purgedLoginIds` for it to finish. No-op here.
+      deleteAuthUsers: async () => {},
+    };
+    const result = await purgeEnterprise(sql, ownerId, c.req.param("id"), confirmName, effects);
+    return c.json(success(c, result));
+  })
+  .post("/enterprises/:id/charges/:chargeId/subscription-invoice", async (c) => {
+    // Owner uploads the monthly GST tax-invoice PDF for one billing charge. The
+    // R2 key is deterministic per charge, so a re-upload overwrites (replace);
+    // amounts are derived from the charge in saveSubscriptionInvoice.
+    const { externalUserId } = requireNeonIdentity(c);
+    const sql = getOwnerSqlClient(c);
+    await resolvePlatformOwner(sql, externalUserId);
+    const bucket = c.env.PHOTOS;
+    if (!bucket) throw new ApiError("STORAGE_UNAVAILABLE", "File storage is not configured.", 503);
+    const form = await c.req.formData().catch(() => null);
+    const file = form?.get("file");
+    if (!(file instanceof File) || file.size === 0)
+      throw new ApiError("VALIDATION", "Attach the invoice PDF as the 'file' form field.", 422);
+    if (file.type !== "application/pdf")
+      throw new ApiError("VALIDATION", "The subscription invoice must be a PDF.", 422);
+    if (file.size > MAX_INVOICE_BYTES)
+      throw new ApiError("VALIDATION", "The invoice PDF must be under 10 MB.", 422);
+    const enterpriseId = c.req.param("id");
+    const chargeId = c.req.param("chargeId");
+    const r2Key = `subscription-invoices/${enterpriseId}/${chargeId}.pdf`;
+    await bucket.put(r2Key, await file.arrayBuffer(), {
+      httpMetadata: { contentType: "application/pdf" },
+      storageClass: R2_STORAGE_CLASS,
+    });
+    const result = await saveSubscriptionInvoice(sql, { enterpriseId, chargeId, r2Key });
+    return c.json(success(c, result), 201);
+  })
+  .get("/enterprises/:id/charges/:chargeId/subscription-invoice", async (c) => {
+    const { externalUserId } = requireNeonIdentity(c);
+    const sql = getOwnerSqlClient(c);
+    await resolvePlatformOwner(sql, externalUserId);
+    const bucket = c.env.PHOTOS;
+    const key = bucket ? await getOwnerInvoiceKey(sql, c.req.param("id"), c.req.param("chargeId")) : null;
+    const object = key && bucket ? await bucket.get(key) : null;
+    if (!object) throw new ApiError("NOT_FOUND", "Invoice not found.", 404);
+    return new Response(object.body as unknown as ReadableStream, {
+      headers: { "Content-Type": "application/pdf", "Cache-Control": "private, max-age=300" },
+    });
   })
   .post("/enterprises/:id/enforcement", async (c) => {
     const { externalUserId } = requireNeonIdentity(c);

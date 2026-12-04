@@ -1,5 +1,5 @@
 import type { SqlClient } from "../lib/db";
-import { resolvePage, resolveSort } from "../lib/pagination";
+import { normalizedCol, resolvePage, resolveSort, searchKey } from "../lib/pagination";
 
 type Row = Record<string, unknown>;
 
@@ -82,11 +82,11 @@ export async function listAuditLogsPaged(sql: SqlClient, opts: PagedAuditLogsPar
   if (fromDate) add((p) => `a.created_at >= ${p}::date`, fromDate);
   const toDate = (opts.toDate ?? "").trim();
   if (toDate) add((p) => `a.created_at < (${p}::date + interval '1 day')`, toDate);
-  const q = (opts.q ?? "").trim();
+  const q = searchKey(opts.q);
   if (q) {
     params.push(`%${q}%`);
     const p = `$${params.length}`;
-    conds.push(`(a.summary ilike ${p} or a.entity_label ilike ${p} or a.actor_name ilike ${p})`);
+    conds.push(`(${normalizedCol("a.summary")} ilike ${p} or ${normalizedCol("a.entity_label")} ilike ${p} or ${normalizedCol("a.actor_name")} ilike ${p})`);
   }
   const whereSql = conds.length ? `where ${conds.join(" and ")}` : "";
 

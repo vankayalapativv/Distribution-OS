@@ -3,7 +3,7 @@ import type { SqlClient } from "../lib/db";
 import type { Role } from "../types";
 import { isUniqueViolation, retryOnUniqueViolation } from "../lib/pg-errors";
 import { recomputeCustomerBalances } from "./reconcile-recompute";
-import { resolvePage, resolveSort } from "../lib/pagination";
+import { normalizedCol, resolvePage, resolveSort, searchKey } from "../lib/pagination";
 import {
   allocateOldestFirst,
   capAndSpillExplicit,
@@ -165,11 +165,11 @@ export async function listCollectionsPaged(
   if (fromDate) add((p) => `c.collection_date >= ${p}::date`, fromDate);
   const toDate = (opts.toDate ?? "").trim();
   if (toDate) add((p) => `c.collection_date <= ${p}::date`, toDate);
-  const search = (opts.search ?? "").trim();
+  const search = searchKey(opts.search);
   if (search) {
     params.push(`%${search}%`);
     const p = `$${params.length}`;
-    conds.push(`(c.collection_code ilike ${p} or cu.legal_name ilike ${p})`);
+    conds.push(`(${normalizedCol("c.collection_code")} ilike ${p} or ${normalizedCol("cu.legal_name")} ilike ${p})`);
   }
   const whereSql = conds.length ? `where ${conds.join(" and ")}` : "";
 

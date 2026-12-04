@@ -2,7 +2,7 @@ import type { SqlClient } from "../lib/db";
 import { ApiError } from "../lib/errors";
 
 /** Sections that carry a "new since last seen" sidebar badge. */
-export const SEEN_SECTIONS = new Set(["orders", "collections"]);
+export const SEEN_SECTIONS = new Set(["orders", "collections", "billing"]);
 
 function str(v: unknown): string {
   if (typeof v === "string") return v;

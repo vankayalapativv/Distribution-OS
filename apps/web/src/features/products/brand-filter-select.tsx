@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { ChevronsUpDown } from "lucide-react";
 import { OrderSearchCombobox } from "@/features/orders/order-search-combobox";
+import { searchKey, searchMatch } from "@/lib/search";
 import { ALL_BRANDS } from "./use-catalogue-table";
 
 interface BrandItem {
@@ -27,11 +28,11 @@ export function BrandFilterSelect({
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
 
-  const q = search.trim().toLowerCase();
+  const q = searchKey(search);
   const items: BrandItem[] = [
     { value: ALL_BRANDS, label: "All brands" },
     ...options.map((b) => ({ value: b, label: b })),
-  ].filter((it) => !q || it.label.toLowerCase().includes(q));
+  ].filter((it) => searchMatch(it.label, q));
   const label = brand === ALL_BRANDS ? "All brands" : brand;
 
   return (

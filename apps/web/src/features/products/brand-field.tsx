@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ChevronsUpDown } from "lucide-react";
 import { Label } from "@/components/ui/label";
 import { apiGet, type ActionConfig } from "@/lib/api-client";
+import { searchKey, searchMatch } from "@/lib/search";
 import { OrderSearchCombobox } from "@/features/orders/order-search-combobox";
 
 /** Brand categories map 1:1 to catalogue categories on the API. */
@@ -39,9 +40,11 @@ export function BrandField({
   const brands = data?.brands ?? [];
 
   const typed = search.trim();
-  const q = typed.toLowerCase();
-  const filtered = q ? brands.filter((b) => b.toLowerCase().includes(q)) : brands;
-  const exact = brands.some((b) => b.toLowerCase() === q);
+  const q = searchKey(typed);
+  const filtered = q ? brands.filter((b) => searchMatch(b, q)) : brands;
+  // `exact` guards the "Use <typed>" create row — a true (case-insensitive)
+  // match on the raw value, NOT the punctuation-insensitive search match.
+  const exact = brands.some((b) => b.toLowerCase() === typed.toLowerCase());
   // Offer a "Use <typed>" row when the query is a new value (pick-or-type).
   const items: BrandItem[] = [
     ...(typed && !exact ? [{ kind: "create" as const, value: typed }] : []),

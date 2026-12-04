@@ -12,6 +12,7 @@ import {
   isBillingEnforced,
   listCharges,
 } from "../services/billing-v2";
+import { getMyInvoiceKey, listMySubscriptionInvoices } from "../services/subscription-invoices";
 import type { ApiEnv } from "../types";
 
 /** Web roles that may pay the monthly bill (mobile field roles never pay). */
@@ -78,6 +79,23 @@ export const billingV2Routes = new Hono<ApiEnv>()
         keyId: c.env.RAZORPAY_KEY_ID ?? null,
       }),
     );
+  })
+  .get("/subscription-invoices", async (c) => {
+    // The tenant's own monthly GST tax invoices (owner-uploaded). RLS scopes the
+    // read to the caller's enterprise. All web roles may view/download.
+    requireRole(c, [...PAYING_ROLES]);
+    const items = await listMySubscriptionInvoices(getSqlClient(c));
+    return c.json(success(c, { items }));
+  })
+  .get("/subscription-invoices/:id/file", async (c) => {
+    requireRole(c, [...PAYING_ROLES]);
+    const bucket = c.env.PHOTOS;
+    const key = bucket ? await getMyInvoiceKey(getSqlClient(c), c.req.param("id")) : null;
+    const object = key && bucket ? await bucket.get(key) : null;
+    if (!object) throw new ApiError("NOT_FOUND", "Invoice not found.", 404);
+    return new Response(object.body as unknown as ReadableStream, {
+      headers: { "Content-Type": "application/pdf", "Cache-Control": "private, max-age=300" },
+    });
   })
   .post("/confirm", async (c) => {
     // UI-only acknowledgement of a successful Checkout: verify the signature so the

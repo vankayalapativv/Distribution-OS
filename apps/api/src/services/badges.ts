@@ -57,6 +57,7 @@ export async function getBadgeCounts(
   collectionsNew: number;
   visitsNew: number;
   expenditureClaimsPending: number;
+  subscriptionInvoicesNew: number;
   latestCollection: LatestCollection | null;
   latestOrder: LatestOrder | null;
   latestVisit: LatestVisit | null;
@@ -103,7 +104,17 @@ export async function getBadgeCounts(
          order by v.check_in_time desc limit 1) else null end as "visit",
       case when ${isAlertsRole} then (select count(*)::int from alerts where status = 'open') else 0 end as "alertsOpen",
       case when ${isOffice} then (select count(*)::int from expenditures
-         where status = 'submitted' and reversed_at is null) else 0 end as "expenditureClaimsPending"
+         where status = 'submitted' and reversed_at is null) else 0 end as "expenditureClaimsPending",
+      -- Unlike orders/collections (a high-volume stream where the baseline is
+      -- "since you first looked", hence now()), subscription invoices are a rare
+      -- monthly document drop: a tenant who has NEVER opened Billing must still
+      -- be badged for an invoice already waiting. So the no-seen-row fallback is
+      -- the epoch, making every not-yet-seen invoice count; opening Billing writes
+      -- a section_seen row and clears it, after which only newer uploads re-badge.
+      case when ${isOffice} then (select count(*)::int from subscription_invoices si
+         where si.uploaded_at > coalesce(
+           (select last_seen_at from section_seen where user_id = ${ctx.userId}::uuid and section = 'billing'),
+           to_timestamp(0))) else 0 end as "subscriptionInvoicesNew"
   `;
 
   const coll = (row?.collection ?? null) as LatestRow;
@@ -117,6 +128,7 @@ export async function getBadgeCounts(
     collectionsNew: num(row?.collectionsNew),
     visitsNew: num(row?.visitsNew),
     expenditureClaimsPending: num(row?.expenditureClaimsPending),
+    subscriptionInvoicesNew: num(row?.subscriptionInvoicesNew),
     latestCollection: coll
       ? { amount: num(coll.amount), customer: str(coll.customer), executive: str(coll.executive) || null }
       : null,

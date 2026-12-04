@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildSearchConds, resolvePage, resolveSort, searchTokens } from "./pagination";
+import { buildSearchConds, normalizedCol, resolvePage, resolveSort, searchKey, searchTokens } from "./pagination";
 
 describe("searchTokens", () => {
   it("lowercases, strips non-alphanumerics, drops empties", () => {
@@ -19,6 +19,28 @@ describe("searchTokens", () => {
     expect(searchTokens(null)).toEqual([]);
     expect(searchTokens(undefined)).toEqual([]);
     expect(searchTokens("   ")).toEqual([]);
+  });
+});
+
+describe("searchKey", () => {
+  it("collapses to lowercase alphanumerics (drops spaces + punctuation)", () => {
+    expect(searchKey("GL-4")).toBe("gl4");
+    expect(searchKey("20W-40")).toBe("20w40");
+    expect(searchKey("g l 4")).toBe("gl4");
+    expect(searchKey("CUST-001")).toBe("cust001");
+  });
+  it("is empty for blank / wildcard-only input", () => {
+    expect(searchKey("")).toBe("");
+    expect(searchKey(null)).toBe("");
+    expect(searchKey("%")).toBe("");
+  });
+});
+
+describe("normalizedCol", () => {
+  it("wraps a column in a lowercase-alphanumeric regexp_replace", () => {
+    expect(normalizedCol("c.legal_name")).toBe(
+      "regexp_replace(lower(coalesce(c.legal_name,'')),'[^a-z0-9]','','g')",
+    );
   });
 });
 

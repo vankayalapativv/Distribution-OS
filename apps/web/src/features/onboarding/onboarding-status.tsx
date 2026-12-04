@@ -22,14 +22,16 @@ export function OnboardingStatus({
   adminEmail,
   rejectedReason,
 }: {
-  state: "pending" | "rejected" | "suspended";
+  state: "pending" | "rejected" | "suspended" | "archived";
   companyName?: string;
   adminEmail?: string;
   rejectedReason?: string | null;
 }) {
-  // A suspended enterprise: a clear, non-alarming "access paused" screen — never a
-  // logout / not_registered. Reactivated by the platform owner from the cockpit.
-  if (state === "suspended") {
+  // A suspended OR archived enterprise: a clear, non-alarming "access paused"
+  // screen — never a logout / not_registered. Suspended resumes on reactivation;
+  // archived resumes on Restore (its data is retained until a later purge). Both
+  // are controlled by the platform owner from the cockpit.
+  if (state === "suspended" || state === "archived") {
     return (
       <StatusOverlay eyebrow="Account">
         <div className="mx-auto mb-3.5 grid size-11 place-items-center rounded-full bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400">

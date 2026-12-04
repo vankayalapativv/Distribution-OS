@@ -40,12 +40,12 @@ describe("listOrders / listOrdersPaged", () => {
     expect((await listOrders(sql, CTX, {}))[0]).toMatchObject({ id: "ord-1" });
   });
 
-  it("builds the digits-only phone search + a fulfillment-stage filter", async () => {
+  it("collapses a spaced phone query to an alphanumeric key + a fulfillment-stage filter", async () => {
     const sql = makeSql({ list_orders_paged_count: [{ total: 1 }], list_orders_paged: [ORDER_ROW] });
     const res = await listOrdersPaged(sql, CTX, { search: "99597 14221", fulfillment: "ordered", page: 1, pageSize: 20 });
     expect(res.total).toBe(1);
     const countCall = sql.calls.find((c) => c.tag === "list_orders_paged_count")!;
-    expect(countCall.params).toContain("%9959714221%"); // digits-only phone term
+    expect(countCall.params).toContain("%9959714221%"); // space-collapsed phone key, matched via normalizedCol(c.phone)
     expect(countCall.params).toContain("ordered"); // fulfillment stage
   });
 

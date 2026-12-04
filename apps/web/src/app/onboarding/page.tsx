@@ -8,7 +8,7 @@ import { OnboardingStatusWatcher } from "../../features/onboarding/onboarding-st
 export const dynamic = "force-dynamic";
 
 interface MeData {
-  state: "no_account" | "draft" | "pending" | "active" | "rejected" | "suspended";
+  state: "no_account" | "draft" | "pending" | "active" | "rejected" | "suspended" | "archived" | "purged";
   enterprise?: { name?: string; rejectedReason?: string | null } | null;
   draft?: { payload?: Record<string, unknown>; currentStep?: number } | null;
 }
@@ -49,8 +49,8 @@ export default async function OnboardingPage() {
       />
     );
   }
-  if (me.state === "suspended") {
-    return <OnboardingStatus state="suspended" companyName={me.enterprise?.name} />;
+  if (me.state === "suspended" || me.state === "archived") {
+    return <OnboardingStatus state={me.state} companyName={me.enterprise?.name} />;
   }
 
   // draft / no_account → the wizard

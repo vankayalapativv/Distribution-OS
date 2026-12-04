@@ -3,7 +3,7 @@ import { R2_STORAGE_CLASS } from "../lib/r2";
 import type { SqlClient } from "../lib/db";
 import { ApiError } from "../lib/errors";
 import { isUniqueViolation, retryOnUniqueViolation } from "../lib/pg-errors";
-import { resolvePage, resolveSort } from "../lib/pagination";
+import { normalizedCol, resolvePage, resolveSort, searchKey } from "../lib/pagination";
 
 type Row = Record<string, unknown>;
 
@@ -192,11 +192,11 @@ export async function listExpenditures(sql: SqlClient, opts: ListExpendituresPar
   }
   const userId = (opts.userId ?? "").trim();
   if (userId) add((p) => `e.user_id = ${p}::uuid`, userId);
-  const search = (opts.search ?? "").trim();
+  const search = searchKey(opts.search);
   if (search) {
     params.push(`%${search}%`);
     const p = `$${params.length}`;
-    conds.push(`(e.expenditure_code ilike ${p} or c.name ilike ${p} or e.paid_to ilike ${p} or e.remarks ilike ${p})`);
+    conds.push(`(${normalizedCol("e.expenditure_code")} ilike ${p} or ${normalizedCol("c.name")} ilike ${p} or ${normalizedCol("e.paid_to")} ilike ${p} or ${normalizedCol("e.remarks")} ilike ${p})`);
   }
 
   const whereSql = conds.length ? `where ${conds.join(" and ")}` : "";

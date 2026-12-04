@@ -7,7 +7,7 @@ import {
 } from "@/components/ui/dialog";
 import { SearchSelect } from "@/components/ui/search-select";
 import { Shimmer } from "@/components/ui/shimmer";
-import { litres, formatDateTime } from "@/lib/format";
+import { litres, formatDateTime, rupeesExact } from "@/lib/format";
 import { errorMessage, type ActionConfig } from "@/lib/api-client";
 import { formatMonthYear } from "@/components/form/month-year-field";
 import { fetchSkus, fetchStockLookup, packLabel, type LookupBatch, type MovementRow, type StockLookup } from "./stock-api";
@@ -25,11 +25,26 @@ const KIND: Record<MovementRow["kind"], { label: string; cls: string }> = {
   adjustment: { label: "Adjust", cls: "bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400" },
 };
 
-function Section({ title, sub, children }: Readonly<{ title: string; sub?: string; children: React.ReactNode }>) {
+/** Small pill showing how many rows a section holds (right side of its header). */
+function CountChip({ n }: Readonly<{ n: number }>) {
   return (
-    <section className="overflow-hidden rounded-xl border border-border">
-      <header className="border-b border-border bg-muted/40 px-4 py-2 text-xs font-bold tracking-wide text-muted-foreground">
-        {title}{sub && <span className="ml-2 font-medium normal-case tracking-normal text-muted-foreground/80">{sub}</span>}
+    <span className="shrink-0 rounded-full bg-background px-2 py-0.5 text-[11px] font-semibold tabular-nums text-muted-foreground ring-1 ring-inset ring-border">
+      {n.toLocaleString("en-IN")}
+    </span>
+  );
+}
+
+function Section({ title, sub, right, children }: Readonly<{
+  title: string; sub?: string; right?: React.ReactNode; children: React.ReactNode;
+}>) {
+  return (
+    <section className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+      <header className="flex items-center justify-between gap-3 border-b border-border bg-muted/40 px-4 py-2.5">
+        <div className="min-w-0 truncate text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+          {title}
+          {sub && <span className="ml-2 font-medium normal-case tracking-normal text-muted-foreground/70">{sub}</span>}
+        </div>
+        {right}
       </header>
       {children}
     </section>
@@ -65,7 +80,7 @@ function LookupSkeleton() {
         <div>{[0, 1].map((i) => (
           <div key={i} className="flex items-center gap-3 border-b border-border/60 px-4 py-2.5 last:border-0">
             <div className="min-w-0 flex-1 space-y-1.5"><Shimmer className="h-4 w-56 max-w-full" /><Shimmer className="h-3 w-28" /></div>
-            <Shimmer className="h-4 w-14" /><Shimmer className="h-4 w-8" />
+            <Shimmer className="h-4 w-16" /><Shimmer className="h-4 w-14" /><Shimmer className="h-4 w-8" />
           </div>
         ))}</div>
       </Section>
@@ -85,40 +100,48 @@ function LookupSkeleton() {
 function LookupBody({ d }: Readonly<{ d: StockLookup }>) {
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-end justify-between gap-3 rounded-xl border border-border bg-card p-4">
-        <div>
-          <div className="text-base font-semibold text-foreground">{d.product.productName}</div>
-          <div className="text-xs text-muted-foreground">{[d.product.brand, d.product.segment].filter(Boolean).join(" · ") || "—"}</div>
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-gradient-to-br from-muted/40 to-card p-4 shadow-sm">
+        <div className="min-w-0">
+          <div className="truncate text-base font-semibold text-foreground">{d.product.productName}</div>
+          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+            {d.product.brand && <span className="font-medium">{d.product.brand}</span>}
+            {d.product.segment && (
+              <span className="rounded-full bg-background px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground ring-1 ring-inset ring-border">
+                {d.product.segment}
+              </span>
+            )}
+            {!d.product.brand && !d.product.segment && <span>—</span>}
+          </div>
         </div>
-        <div className="text-right">
-          <div className="font-mono text-xl font-bold tabular-nums text-foreground">{d.totals.qtyUnits.toLocaleString("en-IN")}</div>
-          <div className="text-xs text-muted-foreground">{litres(d.totals.litres)} L on hand</div>
+        <div className="shrink-0 text-right">
+          <div className="font-mono text-2xl font-bold leading-none tabular-nums text-foreground">{d.totals.qtyUnits.toLocaleString("en-IN")}</div>
+          <div className="mt-1.5 text-[11px] uppercase tracking-wide text-muted-foreground">units · {litres(d.totals.litres)} L on hand</div>
         </div>
       </div>
 
-      <Section title="On hand by godown">
+      <Section title="On hand by godown" right={d.balances.length > 0 ? <CountChip n={d.balances.length} /> : undefined}>
         {d.balances.length === 0 ? (
           <p className="px-4 py-6 text-center text-sm text-muted-foreground">Not in stock at any godown.</p>
         ) : (
           <table className="w-full text-sm">
-            <thead><tr className="border-b border-border text-[11px] tracking-wide text-muted-foreground">
-              <th className="px-4 py-2 text-left font-semibold">Godown</th>
-              <th className="px-3 py-2 text-right font-semibold">Pack</th>
-              <th className="px-3 py-2 text-right font-semibold">Qty</th>
-              <th className="px-3 py-2 text-right font-semibold">Litres</th>
-              <th className="px-3 py-2 text-right font-semibold">Reorder</th>
+            <thead><tr className="border-b border-border bg-muted/80 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground backdrop-blur-sm">
+              <th className="px-4 py-2 text-left">Godown</th>
+              <th className="px-3 py-2 text-right">Pack</th>
+              <th className="px-3 py-2 text-right">Qty</th>
+              <th className="px-3 py-2 text-right">Litres</th>
+              <th className="px-3 py-2 text-right">Reorder</th>
             </tr></thead>
             <tbody>
               {d.balances.map((b, i) => (
-                <tr key={`${b.locationName}-${b.packSizeLitres}-${i}`} className="border-b border-border/60 last:border-0">
-                  <td className="px-4 py-2 text-muted-foreground">{b.locationName}</td>
-                  <td className="px-3 py-2 text-right">{packLabel(b.packSizeLitres, b.unit)}</td>
-                  <td className="px-3 py-2 text-right font-mono">
-                    <span className={b.belowReorder ? "font-bold text-amber-700 dark:text-amber-400" : "text-foreground"}>{b.qtyUnits}</span>
-                    {b.belowReorder && <span className="ml-1.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700">LOW</span>}
+                <tr key={`${b.locationName}-${b.packSizeLitres}-${i}`} className="border-b border-border/50 transition-colors last:border-0 hover:bg-muted/40">
+                  <td className="px-4 py-2.5 font-medium text-foreground">{b.locationName}</td>
+                  <td className="px-3 py-2.5 text-right tabular-nums text-muted-foreground">{packLabel(b.packSizeLitres, b.unit)}</td>
+                  <td className="px-3 py-2.5 text-right">
+                    <span className={`font-mono tabular-nums ${b.belowReorder ? "font-bold text-amber-700 dark:text-amber-400" : "text-foreground"}`}>{b.qtyUnits}</span>
+                    {b.belowReorder && <span className="ml-1.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 ring-1 ring-inset ring-amber-200 dark:bg-amber-900/30 dark:text-amber-400 dark:ring-amber-800">LOW</span>}
                   </td>
-                  <td className="px-3 py-2 text-right font-mono text-muted-foreground">{litres(b.litres)}</td>
-                  <td className="px-3 py-2 text-right font-mono text-muted-foreground">{b.reorderLevel ?? "—"}</td>
+                  <td className="px-3 py-2.5 text-right font-mono tabular-nums text-muted-foreground">{litres(b.litres)}</td>
+                  <td className="px-3 py-2.5 text-right font-mono tabular-nums text-muted-foreground">{b.reorderLevel ?? "—"}</td>
                 </tr>
               ))}
             </tbody>
@@ -126,50 +149,89 @@ function LookupBody({ d }: Readonly<{ d: StockLookup }>) {
         )}
       </Section>
 
-      <Section title="Batches" sub="received batch · expiry · location (advisory)">
+      <Section
+        title="Batches"
+        sub="location advisory"
+        right={d.batches.length > 0 ? <CountChip n={d.batches.length} /> : undefined}
+      >
         {d.batches.length === 0 ? (
           <p className="px-4 py-6 text-center text-sm text-muted-foreground">No batch / expiry / location recorded for this product.</p>
         ) : (
           <div className="max-h-56 overflow-y-auto">
-            {d.batches.map((b) => {
-              const dte = b.daysToExpiry;
-              const tone = expiryTone(dte);
-              return (
-                <div key={b.id} className="flex items-center gap-3 border-b border-border/60 px-4 py-2 last:border-0">
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-sm">
-                      <span className="font-mono font-medium">{b.batchNumber ?? "—"}</span>
-                      <span className="text-muted-foreground"> · {packLabel(b.packSizeLitres, b.unit)} · {b.locationName}{batchLoc(b) ? ` · ${batchLoc(b)}` : ""}</span>
-                    </div>
-                    <div className="text-[11px] text-muted-foreground">{b.source} · recd {b.receivedDate.slice(0, 10)} · {b.rate != null ? `rate ${b.rate.toLocaleString("en-IN")}` : "unpriced"}</div>
-                  </div>
-                  <div className={`shrink-0 text-right text-xs font-semibold ${tone}`}>
-                    {b.expiryDate ? <>Exp {formatMonthYear(b.expiryDate)}{dte != null && <div className="font-mono">{dte < 0 ? `expired ${-dte}d` : `${dte}d`}</div>}</> : "No expiry"}
-                  </div>
-                  <div className="w-12 shrink-0 text-right font-mono text-sm">{b.qtyUnits}</div>
-                </div>
-              );
-            })}
+            <table className="w-full text-sm">
+              <thead className="sticky top-0 z-10">
+                <tr className="border-b border-border bg-muted/80 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground backdrop-blur-sm">
+                  <th className="px-4 py-2 text-left">Batch</th>
+                  <th className="px-3 py-2 text-right">Landing / pack</th>
+                  <th className="px-3 py-2 text-right">Expiry</th>
+                  <th className="px-3 py-2 text-right">Qty</th>
+                </tr>
+              </thead>
+              <tbody>
+                {d.batches.map((b) => {
+                  const dte = b.daysToExpiry;
+                  const tone = expiryTone(dte);
+                  return (
+                    <tr key={b.id} className="border-b border-border/50 align-top transition-colors last:border-0 hover:bg-muted/30">
+                      <td className="px-4 py-2.5">
+                        <div className="flex items-center gap-1.5">
+                          <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs font-semibold text-foreground">{b.batchNumber ?? "—"}</span>
+                          <span className="tabular-nums text-muted-foreground">{packLabel(b.packSizeLitres, b.unit)}</span>
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-muted-foreground">{b.locationName}{batchLoc(b) ? ` · ${batchLoc(b)}` : ""} · {b.source} · recd {b.receivedDate.slice(0, 10)}</div>
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-2.5 text-right">
+                        {b.rate != null
+                          ? <span className="font-mono font-semibold tabular-nums text-foreground">{rupeesExact(b.rate)}</span>
+                          : <span className="text-xs text-muted-foreground">Unpriced</span>}
+                      </td>
+                      <td className={`whitespace-nowrap px-3 py-2.5 text-right text-xs font-semibold ${tone}`}>
+                        {b.expiryDate ? (
+                          <>{formatMonthYear(b.expiryDate)}{dte != null && <span className="ml-1 font-mono font-normal">({dte < 0 ? `exp ${-dte}d` : `${dte}d`})</span>}</>
+                        ) : "No expiry"}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums">{b.qtyUnits}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
         )}
       </Section>
 
-      <Section title="Recent movements">
+      <Section title="Recent movements" right={d.movements.length > 0 ? <CountChip n={d.movements.length} /> : undefined}>
         {d.movements.length === 0 ? (
           <p className="px-4 py-6 text-center text-sm text-muted-foreground">No movements yet.</p>
         ) : (
           <div className="max-h-56 overflow-y-auto">
-            {d.movements.map((m) => {
-              const meta = KIND[m.kind];
-              return (
-                <div key={m.id} className="flex items-center gap-3 border-b border-border/60 px-4 py-2 last:border-0">
-                  <span className={`inline-block w-[84px] shrink-0 rounded-full px-2 py-0.5 text-center text-[10px] font-bold ${meta.cls}`}>{meta.label}</span>
-                  <div className="min-w-0 flex-1 truncate text-sm text-muted-foreground">{m.locationName}{m.note ? ` · ${m.note}` : ""}</div>
-                  <span className={`w-12 shrink-0 text-right font-mono text-sm font-semibold ${m.qtyUnits < 0 ? "text-red-600 dark:text-red-400" : "text-green-700 dark:text-green-400"}`}>{m.qtyUnits > 0 ? "+" : ""}{m.qtyUnits}</span>
-                  <span className="shrink-0 whitespace-nowrap text-right text-xs tabular-nums text-muted-foreground">{formatDateTime(m.movedAt)}</span>
-                </div>
-              );
-            })}
+            <table className="w-full text-sm">
+              <thead className="sticky top-0 z-10">
+                <tr className="border-b border-border bg-muted/80 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground backdrop-blur-sm">
+                  <th className="px-4 py-2 text-left">Type</th>
+                  <th className="px-3 py-2 text-left">Location</th>
+                  <th className="px-3 py-2 text-right">Qty</th>
+                  <th className="px-3 py-2 text-right">When</th>
+                </tr>
+              </thead>
+              <tbody>
+                {d.movements.map((m) => {
+                  const meta = KIND[m.kind];
+                  return (
+                    <tr key={m.id} className="border-b border-border/50 transition-colors last:border-0 hover:bg-muted/30">
+                      <td className="px-4 py-2.5">
+                        <span className={`inline-block w-[84px] rounded-full px-2 py-0.5 text-center text-[10px] font-bold ${meta.cls}`}>{meta.label}</span>
+                      </td>
+                      <td className="px-3 py-2.5 text-muted-foreground">
+                        <span className="block max-w-[180px] truncate">{m.locationName}{m.note ? ` · ${m.note}` : ""}</span>
+                      </td>
+                      <td className={`px-3 py-2.5 text-right font-mono font-semibold tabular-nums ${m.qtyUnits < 0 ? "text-red-600 dark:text-red-400" : "text-green-700 dark:text-green-400"}`}>{m.qtyUnits > 0 ? "+" : ""}{m.qtyUnits}</td>
+                      <td className="whitespace-nowrap px-3 py-2.5 text-right text-xs tabular-nums text-muted-foreground">{formatDateTime(m.movedAt)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
         )}
       </Section>

@@ -1,9 +1,14 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import type { SqlClient } from "../lib/db";
 import {
   approveEnterprise,
+  archiveEnterprise,
   inclusiveFromBase,
+  listEnterprises,
+  listEnterpriseUsers,
+  purgeEnterprise,
   rejectEnterprise,
+  restoreEnterprise,
   setEnterpriseEnforcement,
   setEnterpriseStatus,
   updateEnterpriseDuesBands,
@@ -14,6 +19,7 @@ import {
   updateEnterpriseSettings,
   upsertEnterpriseGodowns,
 } from "./platform-admin";
+import { makeSql, calledTag } from "../test/sql-mock";
 
 /** stubSql variant that also answers `sql.transaction([...])` (resolves the batch).
  *  The tagged-template calls built inside the array still advance the result cursor. */
@@ -279,5 +285,149 @@ describe("updateEnterpriseDuesBands", () => {
       { fromDays: 60, toDays: null, label: "60+" },
     ];
     await expect(updateEnterpriseDuesBands(sql, "o", "e", bands)).resolves.toEqual({ updated: true });
+  });
+});
+
+describe("listEnterprises", () => {
+  it("passes a comma-separated status set as an array param (archived view)", async () => {
+    const sql = makeSql({ platform_list_enterprises: [{ id: "e1" }] });
+    await expect(listEnterprises(sql, { status: "archived, purged" })).resolves.toEqual([{ id: "e1" }]);
+    const call = sql.calls.find((c) => c.tag === "platform_list_enterprises")!;
+    // hasFilter=true, then the status array [archived, purged].
+    expect(call.params).toContainEqual(["archived", "purged"]);
+    expect(call.params).toContain(true);
+  });
+
+  it("applies no status filter when status is empty", async () => {
+    const sql = makeSql({ platform_list_enterprises: [] });
+    await listEnterprises(sql, {});
+    const call = sql.calls.find((c) => c.tag === "platform_list_enterprises")!;
+    expect(call.params).toContain(false); // hasFilter=false
+  });
+});
+
+describe("archiveEnterprise", () => {
+  it("404s when the enterprise is missing", async () => {
+    await expect(archiveEnterprise(makeSql({ platform_archive_load: [] }), "o", "e")).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("409s when the enterprise is not active or suspended", async () => {
+    const sql = makeSql({ platform_archive_load: [{ status: "pending" }] });
+    await expect(archiveEnterprise(sql, "o", "e")).rejects.toMatchObject({ status: 409 });
+    expect(calledTag(sql, "platform_archive")).toBe(false);
+  });
+
+  it("archives an active enterprise", async () => {
+    const sql = makeSql({ platform_archive_load: [{ status: "active" }], platform_archive: [] });
+    await expect(archiveEnterprise(sql, "o", "e")).resolves.toEqual({ status: "archived" });
+    expect(calledTag(sql, "platform_archive")).toBe(true);
+  });
+
+  it("archives a suspended enterprise too", async () => {
+    const sql = makeSql({ platform_archive_load: [{ status: "suspended" }], platform_archive: [] });
+    await expect(archiveEnterprise(sql, "o", "e")).resolves.toEqual({ status: "archived" });
+  });
+});
+
+describe("restoreEnterprise", () => {
+  it("404s when the enterprise is missing", async () => {
+    await expect(restoreEnterprise(makeSql({ platform_restore_load: [] }), "o", "e")).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("409s when the enterprise is not archived (e.g. active, or already purged)", async () => {
+    for (const status of ["active", "purged", "suspended"]) {
+      const sql = makeSql({ platform_restore_load: [{ status }] });
+      await expect(restoreEnterprise(sql, "o", "e")).rejects.toMatchObject({ status: 409 });
+      expect(calledTag(sql, "platform_restore")).toBe(false);
+    }
+  });
+
+  it("restores an archived enterprise to active", async () => {
+    const sql = makeSql({ platform_restore_load: [{ status: "archived" }], platform_restore: [] });
+    await expect(restoreEnterprise(sql, "o", "e")).resolves.toEqual({ status: "active" });
+    expect(calledTag(sql, "platform_restore")).toBe(true);
+  });
+});
+
+describe("listEnterpriseUsers", () => {
+  it("returns the enterprise's users (with roles) via the tagged query", async () => {
+    const rows = [
+      { id: "u1", name: "Asha", email: "asha@x.in", phone: "9", status: "active", createdAt: "2026-01-01", roles: ["MANAGER"] },
+    ];
+    const sql = makeSql({ platform_enterprise_users: rows });
+    await expect(listEnterpriseUsers(sql, "e1")).resolves.toEqual(rows);
+    expect(calledTag(sql, "platform_enterprise_users")).toBe(true);
+  });
+});
+
+describe("purgeEnterprise", () => {
+  const effects = () => ({
+    deleteR2Keys: vi.fn().mockResolvedValue(undefined),
+    deleteAuthUsers: vi.fn().mockResolvedValue(undefined),
+  });
+
+  it("404s when the enterprise is missing", async () => {
+    const sql = makeSql({ platform_purge_load: [] });
+    await expect(purgeEnterprise(sql, "o", "e", "Acme", effects())).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("409s when the enterprise is not archived (must archive before purge)", async () => {
+    for (const status of ["active", "suspended", "pending", "purged"]) {
+      const sql = makeSql({ platform_purge_load: [{ name: "Acme", status }] });
+      const fx = effects();
+      await expect(purgeEnterprise(sql, "o", "e", "Acme", fx)).rejects.toMatchObject({ status: 409 });
+      expect(calledTag(sql, "platform_purge_del")).toBe(false);
+      expect(fx.deleteR2Keys).not.toHaveBeenCalled();
+      expect(fx.deleteAuthUsers).not.toHaveBeenCalled();
+    }
+  });
+
+  it("422s and destroys NOTHING when the typed name does not match exactly", async () => {
+    const sql = makeSql({ platform_purge_load: [{ name: "Acme Oils", status: "archived" }] });
+    const fx = effects();
+    await expect(purgeEnterprise(sql, "o", "e", "acme oils", fx)).rejects.toMatchObject({ status: 422 });
+    expect(calledTag(sql, "platform_purge_del")).toBe(false);
+    expect(calledTag(sql, "platform_purge_tombstone")).toBe(false);
+    expect(fx.deleteR2Keys).not.toHaveBeenCalled();
+    expect(fx.deleteAuthUsers).not.toHaveBeenCalled();
+  });
+
+  it("purges an archived enterprise: deletes R2 + auth, wipes rows, writes the tombstone", async () => {
+    const sql = makeSql({
+      platform_purge_load: [{ name: "Acme Oils", status: "archived" }],
+      platform_purge_r2_keys: [{ k: "customers/1/a.jpg" }, { k: "tasks/2/b.pdf" }],
+      platform_purge_logins: [{ loginId: "ext_1" }, { loginId: "ext_2" }],
+      platform_purge_del: [],
+      platform_purge_tombstone: [],
+    });
+    const fx = effects();
+    // Leading/trailing whitespace on the typed name is tolerated (exact otherwise).
+    const result = await purgeEnterprise(sql, "o", "e", "  Acme Oils  ", fx);
+    expect(fx.deleteR2Keys).toHaveBeenCalledWith(["customers/1/a.jpg", "tasks/2/b.pdf"]);
+    expect(fx.deleteAuthUsers).toHaveBeenCalledWith(["ext_1", "ext_2"]);
+    expect(calledTag(sql, "platform_purge_del")).toBe(true);
+    expect(calledTag(sql, "platform_purge_tombstone")).toBe(true);
+    expect(result).toMatchObject({
+      status: "purged",
+      r2Deleted: 2,
+      authDeleted: 2,
+      purgedLoginIds: ["ext_1", "ext_2"],
+    });
+    expect(result.tablesPurged).toBeGreaterThan(60);
+  });
+
+  it("skips the external-delete calls when there are no R2 keys or logins", async () => {
+    const sql = makeSql({
+      platform_purge_load: [{ name: "Acme", status: "archived" }],
+      platform_purge_r2_keys: [],
+      platform_purge_logins: [],
+      platform_purge_del: [],
+      platform_purge_tombstone: [],
+    });
+    const fx = effects();
+    const result = await purgeEnterprise(sql, "o", "e", "Acme", fx);
+    expect(fx.deleteR2Keys).not.toHaveBeenCalled();
+    expect(fx.deleteAuthUsers).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ status: "purged", r2Deleted: 0, authDeleted: 0 });
   });
 });

@@ -12,6 +12,8 @@ import {
   getAdjustment,
   getBalancesForSkus,
   getGrn,
+  getGrnGroupByInvoice,
+  getOpeningGroupByDate,
   getTransfer,
   listAdjustments,
   listAvailableLots,
@@ -72,9 +74,9 @@ describe("listBalances", () => {
 
 describe("balancesSummary", () => {
   it("maps KPIs and tolerates a missing row", async () => {
-    const sql = makeSql({ balances_summary: [{ skuCount: "4", totalLitres: "120.5", belowReorder: "1" }] });
-    expect(await balancesSummary(sql, { locationId: LOC })).toEqual({ skuCount: 4, totalLitres: 120.5, belowReorder: 1 });
-    expect(await balancesSummary(makeSql({ balances_summary: [] }), {})).toEqual({ skuCount: 0, totalLitres: 0, belowReorder: 0 });
+    const sql = makeSql({ balances_summary: [{ skuCount: "4", totalLitres: "120.5", belowReorder: "1", stockValue: "90147.91" }] });
+    expect(await balancesSummary(sql, { locationId: LOC })).toEqual({ skuCount: 4, totalLitres: 120.5, belowReorder: 1, stockValue: 90147.91 });
+    expect(await balancesSummary(makeSql({ balances_summary: [] }), {})).toEqual({ skuCount: 0, totalLitres: 0, belowReorder: 0, stockValue: 0 });
   });
 });
 
@@ -141,6 +143,57 @@ describe("document detail", () => {
     expect(grn).toMatchObject({ docNumber: "GRN-00001", supplierInvoiceNo: null });
     expect(grn.lines[0]).toMatchObject({ productName: "Titan", qtyUnits: 2, amount: 200 });
     await expect(getGrn(makeSql({ get_grn: [] }), "x")).rejects.toMatchObject({ status: 404 });
+  });
+  it("getGrnGroupByInvoice merges every GRN sharing one supplier invoice no", async () => {
+    // One row per line; each carries its GRN's header fields. Two GRNs, one line each.
+    const sql = makeSql({
+      grn_group: [
+        { grnNumber: "GRN-00001", supplierName: "Fuchs", receivedDate: "2026-06-01", grnTotalValue: "90148", createdAt: "t1", locationName: "Main", productName: "Titan", packSizeLitres: "5", brand: "Fuchs", qtyUnits: "2", rate: "100", amount: "200" },
+        { grnNumber: "GRN-00002", supplierName: "Fuchs", receivedDate: "2026-06-02", grnTotalValue: "45357", createdAt: "t2", locationName: "Main", productName: "Agri", packSizeLitres: "20", brand: "Fuchs", qtyUnits: "1", rate: "500", amount: "500" },
+      ],
+    });
+    const g = await getGrnGroupByInvoice(sql, { locationId: LOC, invoiceNo: "1026005567" });
+    expect(g).toMatchObject({ invoiceNo: "1026005567", supplierName: "Fuchs", date: "2026-06-01", locationName: "Main", totalValue: 135505 });
+    expect(g.grnNumbers).toEqual(["GRN-00001", "GRN-00002"]); // deduped, created_at order
+    expect(g.lines).toHaveLength(2);
+    await expect(getGrnGroupByInvoice(makeSql({ grn_group: [] }), { locationId: LOC, invoiceNo: "x" })).rejects.toMatchObject({ status: 404 });
+  });
+  it("getGrnGroupByInvoice dedupes a GRN's total across its multiple lines", async () => {
+    // One 2-line GRN: total_value must be counted once, not once per line.
+    const sql = makeSql({
+      grn_group: [
+        { grnNumber: "GRN-00001", supplierName: "Fuchs", receivedDate: "2026-06-01", grnTotalValue: "90148", createdAt: "t1", locationName: "Main", productName: "Agri", packSizeLitres: "20", brand: "Fuchs", qtyUnits: "1", rate: "500", amount: "500" },
+        { grnNumber: "GRN-00001", supplierName: "Fuchs", receivedDate: "2026-06-01", grnTotalValue: "90148", createdAt: "t1", locationName: "Main", productName: "Titan", packSizeLitres: "5", brand: "Fuchs", qtyUnits: "2", rate: "100", amount: "200" },
+      ],
+    });
+    const g = await getGrnGroupByInvoice(sql, { locationId: LOC, invoiceNo: "1026005567" });
+    expect(g.grnNumbers).toEqual(["GRN-00001"]);
+    expect(g.totalValue).toBe(90148); // not 180296
+    expect(g.lines).toHaveLength(2);
+  });
+  it("getGrnGroupByInvoice counts an item-less GRN (LEFT JOIN null line) but omits it from lines", async () => {
+    const sql = makeSql({
+      grn_group: [
+        { grnNumber: "GRN-00001", supplierName: "Fuchs", receivedDate: "2026-06-02", grnTotalValue: "90148", locationName: "Main", productName: "Titan", packSizeLitres: "5", brand: "Fuchs", qtyUnits: "2", rate: "100", amount: "200" },
+        { grnNumber: "GRN-00002", supplierName: "Fuchs", receivedDate: "2026-06-01", grnTotalValue: "45357", locationName: "Main", productName: null, packSizeLitres: null, unit: null, brand: null, qtyUnits: null, rate: null, amount: null, batchNumber: null, expiryDate: null, rackNo: null, shelfNo: null, binNo: null },
+      ],
+    });
+    const g = await getGrnGroupByInvoice(sql, { locationId: LOC, invoiceNo: "1026005567" });
+    expect(g.grnNumbers).toEqual(["GRN-00001", "GRN-00002"]); // item-less GRN still a member
+    expect(g.totalValue).toBe(135505); // includes the item-less GRN's header value
+    expect(g.date).toBe("2026-06-01"); // MIN(received_date) across all members
+    expect(g.lines).toHaveLength(1); // only the GRN that has a line
+  });
+  it("getOpeningGroupByDate merges every opening submission on one date", async () => {
+    const sql = makeSql({
+      opening_group_lines: [
+        { productName: "Titan", packSizeLitres: "5", brand: "Fuchs", qtyUnits: "2", rate: "100", amount: "200", locationName: "Main", openingDate: "2026-06-01" },
+        { productName: "Agri", packSizeLitres: "20", brand: "Fuchs", qtyUnits: "1", rate: "500", amount: "500", locationName: "Main", openingDate: "2026-06-01" },
+      ],
+    });
+    const g = await getOpeningGroupByDate(sql, { locationId: LOC, openingDate: "2026-06-01" });
+    expect(g).toMatchObject({ date: "2026-06-01", docNumber: "OPEN-20260601", locationName: "Main", totalValue: 700, lineCount: 2 });
+    await expect(getOpeningGroupByDate(makeSql({ opening_group_lines: [] }), { locationId: LOC, openingDate: "2026-06-01" })).rejects.toMatchObject({ status: 404 });
   });
   it("getTransfer returns header + lines, 404 when missing", async () => {
     const sql = makeSql({

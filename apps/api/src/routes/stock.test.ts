@@ -18,6 +18,8 @@ vi.mock("../services/stock", () => ({
   getAdjustment: vi.fn().mockResolvedValue({ id: "a1" }),
   getBalancesForSkus: vi.fn().mockResolvedValue(new Map([["p1|5", 3]])),
   getGrn: vi.fn().mockResolvedValue({ id: "g1" }),
+  getGrnGroupByInvoice: vi.fn().mockResolvedValue({ invoiceNo: "INV-9", grnNumbers: ["GRN-00001", "GRN-00002"], lines: [] }),
+  getOpeningGroupByDate: vi.fn().mockResolvedValue({ date: "2026-06-01", docNumber: "OPEN-20260601", lineCount: 2, lines: [] }),
   getTransfer: vi.fn().mockResolvedValue({ id: "t1" }),
   getInvoiceStockLots: vi.fn().mockResolvedValue({ kind: "sale", invoiceNumber: "SA/1", lines: [] }),
   listAdjustments: vi.fn().mockResolvedValue({ rows: [] }),
@@ -59,6 +61,17 @@ describe("stock routes — reads", () => {
     expect((await get("/movements?locationId=l1&productId=p1&kind=grn&page=1&pageSize=20")).status).toBe(200);
     for (const p of ["/grn", "/transfers", "/adjustments"]) expect((await get(p + "?locationId=l1&page=1&pageSize=5")).status).toBe(200);
     for (const p of ["/grn/g1", "/transfers/t1", "/adjustments/a1"]) expect((await get(p)).status).toBe(200);
+  });
+  it("combined group views — 200 with params, 422 without, /grn/by-invoice not captured as an id", async () => {
+    const grnGroup = await get("/grn/by-invoice?locationId=l1&invoiceNo=1026005567");
+    expect(grnGroup.status).toBe(200);
+    expect((await grnGroup.json()).data.group.invoiceNo).toBe("INV-9"); // hit the group handler, not getGrn(:id)
+    expect((await get("/opening/by-date?locationId=l1&date=2026-06-01")).status).toBe(200);
+    // Both query params are required.
+    expect((await get("/grn/by-invoice?locationId=l1")).status).toBe(422);
+    expect((await get("/grn/by-invoice?invoiceNo=x")).status).toBe(422);
+    expect((await get("/opening/by-date?locationId=l1")).status).toBe(422);
+    expect((await get("/opening/by-date?date=2026-06-01")).status).toBe(422);
   });
   it("available — SE + SUPER_ADMIN read it, LOGISTICS 403, shape is product→pack→godown", async () => {
     expect((await get("/available", "superAdmin")).status).toBe(200);

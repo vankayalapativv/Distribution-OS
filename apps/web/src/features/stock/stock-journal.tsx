@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowLeft, Boxes, Droplet, MoreVertical, PackageOpen, Pencil, Plus } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Boxes, Droplet, MoreVertical, PackageOpen, Pencil, Plus, Wallet } from "lucide-react";
 import { withQueryClient } from "@/components/data-table/query-provider";
 import { useUrlState } from "@/lib/use-url-state";
 import { PageHeader } from "@/components/page-header";
@@ -45,9 +45,10 @@ const TOOLBAR_HINT: Record<View, string> = {
   "near-expiry": "Soonest to expire first",
 };
 
-// ── Compact KPI row — every card opens a drill-down popup ──
+// ── Compact KPI row — interactive cards open a drill-down popup; static cards just display ──
 const KPI_CARD = "rounded-xl border p-4 text-left transition-colors hover:border-foreground/25 hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
-function KpiRow({ summary, loading, scope, onGodown, onLow }: Readonly<{
+const KPI_CARD_STATIC = "rounded-xl border border-border bg-card p-4 text-left";
+export function KpiRow({ summary, loading, scope, onGodown, onLow }: Readonly<{
   summary: BalancesSummary | undefined; loading: boolean; scope: string; onGodown: (m: GodownMetric) => void; onLow: () => void;
 }>) {
   const below = summary?.belowReorder ?? 0;
@@ -56,7 +57,7 @@ function KpiRow({ summary, loading, scope, onGodown, onLow }: Readonly<{
   if (busy) belowHint = "checking reorder levels";
   else if (below > 0) belowHint = "SKUs need restocking · tap to list";
   return (
-    <div className="grid gap-3 sm:grid-cols-3">
+    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
       <button type="button" onClick={() => onGodown("skus")} className={`${KPI_CARD} border-border bg-card`}>
         <div className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-muted-foreground"><Boxes className="size-3.5" />SKUs in stock</div>
         <div className="mt-1.5 h-8 text-2xl font-bold tabular-nums">{busy ? <Shimmer className="mt-1 h-7 w-16" /> : summary.skuCount.toLocaleString("en-IN")}</div>
@@ -67,6 +68,11 @@ function KpiRow({ summary, loading, scope, onGodown, onLow }: Readonly<{
         <div className="mt-1.5 h-8 text-2xl font-bold tabular-nums">{busy ? <Shimmer className="mt-1 h-7 w-24" /> : <>{litres(summary.totalLitres)}<span className="ml-1 text-sm font-medium text-muted-foreground">L</span></>}</div>
         <div className="mt-0.5 text-xs text-muted-foreground">on hand · tap for each godown</div>
       </button>
+      <div className={KPI_CARD_STATIC}>
+        <div className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-emerald-600"><Wallet className="size-3.5" />Value of current stock</div>
+        <div className="mt-1.5 h-8 text-2xl font-bold tabular-nums">{busy ? <Shimmer className="mt-1 h-7 w-28" /> : rupees(Math.round(summary.stockValue))}</div>
+        <div className="mt-0.5 text-xs text-muted-foreground">landed cost · ex-GST</div>
+      </div>
       <button type="button" onClick={onLow} className={`${KPI_CARD} ${below > 0 ? "border-amber-300 bg-amber-50 dark:border-amber-900/50 dark:bg-amber-950/20" : "border-border bg-card"}`}>
         <div className={`flex items-center gap-1.5 text-xs font-semibold tracking-wide ${below > 0 ? "text-amber-600" : "text-muted-foreground"}`}><AlertTriangle className="size-3.5" />Below reorder</div>
         <div className="mt-1.5 h-8 text-2xl font-bold tabular-nums">{busy ? <Shimmer className="mt-1 h-7 w-10" /> : <span className={below > 0 ? "text-amber-700 dark:text-amber-400" : ""}>{below.toLocaleString("en-IN")}</span>}</div>
@@ -165,9 +171,86 @@ function ExpiringList({ rows, loading, limit }: Readonly<{ rows: NearExpiryRow[]
 // `secondary` is the composed one-line detail (used by the full-history ActivityFeed, kept
 // identical); `detail`/`locationName`/`amount` are the same data split out for the Design-A
 // home table's columns. secondary === [detail, locationName, amount].filter(Boolean).join(" · ").
-interface ActivityItem { id: string; kind: "grn" | "transfer" | "adjustment" | "opening" | "sale" | "reversal" | "return"; refId: string; docNumber: string; date: string; primary: string; secondary: string; detail: string; locationName: string; amount?: string }
-/** The detail a row opens: a stock doc (grn/transfer/adjustment) or an invoice stock event (sale/reversal/return). */
-export type ActivityRef = { kind: ActivityItem["kind"]; id: string };
+interface ActivityItem {
+  id: string; kind: "grn" | "transfer" | "adjustment" | "opening" | "sale" | "reversal" | "return"; refId: string;
+  docNumber: string; date: string; primary: string; secondary: string; detail: string; locationName: string; amount?: string;
+  // Extra fields that let same-invoice stock-ins / same-date opening entries collapse into one row.
+  value?: number; lineCount?: number; reference?: string | null; locationId?: string;
+  groupKind?: "grn-group" | "opening-group"; groupKey?: string;
+}
+
+/** The one-line `secondary` detail shared by plain rows (mk) and grouped rows (groupActivity). */
+function composeSecondary(detail: string, locationName: string, amount?: string): string {
+  return [detail, locationName, amount].filter(Boolean).join(" · ");
+}
+
+/** Rows normalize their date to YYYY-MM-DD in mk() at construction, so a raw string compare is
+ *  already day-accurate everywhere `.date` is read (sort, group-min). day() keeps this exported
+ *  comparator correct even if a caller hands it a full ISO string — the first 10 chars are the
+ *  YYYY-MM-DD prefix either way. */
+const day = (d: string) => d.slice(0, 10);
+/** Activity feed order: newest day first, docNumber as a stable tiebreak. Applied after
+ *  grouping so a group sits at its own date (groupActivity anchors it to the earliest
+ *  member), keeping each row's feed position consistent with the date it shows. */
+export function byNewest(x: ActivityItem, y: ActivityItem): number {
+  return day(y.date).localeCompare(day(x.date)) || y.docNumber.localeCompare(x.docNumber);
+}
+/** The detail a row opens: a single stock doc / invoice event, or a collapsed group of them. */
+export type ActivityRef =
+  | { kind: ActivityItem["kind"]; id: string }
+  | { kind: "grn-group"; invoiceNo: string; locationId: string }
+  | { kind: "opening-group"; date: string; locationId: string };
+
+/** The detail ref for a row — a grouped row opens the combined view, a plain row its own doc. */
+function activityRef(it: ActivityItem): ActivityRef {
+  if (it.groupKind === "grn-group") return { kind: "grn-group", invoiceNo: it.groupKey ?? "", locationId: it.locationId ?? "" };
+  if (it.groupKind === "opening-group") return { kind: "opening-group", date: it.groupKey ?? "", locationId: it.locationId ?? "" };
+  return { kind: it.kind, id: it.refId };
+}
+
+/** Collapse same-invoice stock-ins and same-date opening entries (≥2 members) into one row —
+ *  display-only; singletons pass through untouched. Order-independent: the group's fields are
+ *  sums / a MIN date, not position-based, and the caller re-sorts the result. Pure + exported. */
+export function groupActivity(items: ActivityItem[]): ActivityItem[] {
+  const buckets = new Map<string, ActivityItem[]>();
+  const slots: Array<{ item: ActivityItem } | { key: string }> = [];
+  const bucketOf = (it: ActivityItem): string | null => {
+    if (it.kind === "grn" && it.reference && it.locationId) return `grn|${it.locationId}|${it.reference}`;
+    if (it.kind === "opening" && it.locationId) return `opening|${it.locationId}|${it.date}`;
+    return null;
+  };
+  for (const it of items) {
+    const key = bucketOf(it);
+    if (key == null) { slots.push({ item: it }); continue; }
+    if (!buckets.has(key)) { buckets.set(key, []); slots.push({ key }); }
+    buckets.get(key)!.push(it);
+  }
+  return slots.map((slot) => {
+    if ("item" in slot) return slot.item;
+    const members = buckets.get(slot.key)!;
+    if (members.length < 2) return members[0]; // lone member → unchanged
+    const first = members[0];
+    const value = members.reduce((s, m) => s + (m.value ?? 0), 0);
+    const lineCount = members.reduce((s, m) => s + (m.lineCount ?? 0), 0);
+    // Anchor the group to its earliest member's date so the row matches the combined drawer
+    // (getGrnGroupByInvoice returns MIN(received_date) too). Equal for the normal one-date case.
+    const date = members.reduce((min, m) => (m.date < min ? m.date : min), first.date);
+    const amount = rupees(value);
+    const isGrn = first.kind === "grn";
+    const noun = isGrn ? "stock-in" : "entry";
+    const nounP = isGrn ? "stock-ins" : "entries";
+    const detail = `${members.length} ${members.length === 1 ? noun : nounP} · ${lineCount} line${lineCount === 1 ? "" : "s"}`;
+    return {
+      ...first,
+      id: `${slot.key}#group`,
+      docNumber: isGrn ? (first.reference ?? first.docNumber) : first.docNumber,
+      date, detail, amount, value, lineCount,
+      secondary: composeSecondary(detail, first.locationName, amount),
+      groupKind: isGrn ? "grn-group" : "opening-group",
+      groupKey: isGrn ? (first.reference ?? "") : first.date,
+    };
+  });
+}
 const ACT_META: Record<ActivityItem["kind"], { label: string; cls: string }> = {
   grn: { label: "Stock-in", cls: "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400" },
   transfer: { label: "Transfer", cls: "bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400" },
@@ -191,21 +274,25 @@ function useActivity(actionConfig: ActionConfig, locationId: string, size: numbe
     // Build each row from split parts, then derive secondary so it stays byte-identical.
     const mk = (base: Omit<ActivityItem, "secondary">): ActivityItem => ({
       ...base,
-      secondary: [base.detail, base.locationName, base.amount].filter(Boolean).join(" · "),
+      date: day(base.date), // one date shape for every source (API sends GRN/opening as full ISO)
+      secondary: composeSecondary(base.detail, base.locationName, base.amount),
     });
     const merged: ActivityItem[] = [
-      ...(g.data?.rows ?? []).map((r: GrnDoc) => mk({ id: r.id, refId: r.id, kind: "grn" as const, docNumber: r.docNumber, date: r.date, primary: r.party, detail: line(r.lineCount), locationName: r.locationName, amount: rupees(r.value) })),
+      ...(g.data?.rows ?? []).map((r: GrnDoc) => mk({ id: r.id, refId: r.id, kind: "grn" as const, docNumber: r.docNumber, date: r.date, primary: r.party, detail: line(r.lineCount), locationName: r.locationName, amount: rupees(r.value), value: r.value, lineCount: r.lineCount, reference: r.reference, locationId: r.locationId })),
       ...(t.data?.rows ?? []).map((r: TransferDoc) => mk({ id: r.id, refId: r.id, kind: "transfer" as const, docNumber: r.docNumber, date: r.date, primary: r.route, detail: line(r.lineCount), locationName: "", amount: rupees(r.value) })),
       ...(a.data?.rows ?? []).map((r: AdjustmentDoc) => mk({ id: r.id, refId: r.id, kind: "adjustment" as const, docNumber: r.docNumber, date: r.date, primary: REASON_LABEL[r.reason] ?? r.reason, detail: line(r.lineCount), locationName: r.locationName })),
-      ...(o.data?.rows ?? []).map((r: OpeningDoc) => mk({ id: r.id, refId: r.id, kind: "opening" as const, docNumber: r.docNumber, date: r.date, primary: "Opening stock", detail: line(r.lineCount), locationName: r.locationName, amount: rupees(r.value) })),
+      ...(o.data?.rows ?? []).map((r: OpeningDoc) => mk({ id: r.id, refId: r.id, kind: "opening" as const, docNumber: r.docNumber, date: r.date, primary: "Opening stock", detail: line(r.lineCount), locationName: r.locationName, amount: rupees(r.value), value: r.value, lineCount: r.lineCount, locationId: r.locationId })),
       ...(s.data ?? []).map((r: InvoiceActivityRow) => {
         const detail = r.kind === "sale" ? units(r.units) : r.kind === "return" ? `${units(r.units)} returned` : `${units(r.units)} credited`;
         const amount = r.kind === "sale" && r.value != null ? rupees(r.value) : undefined;
-        return mk({ id: `${r.invoiceId}-${r.kind}`, refId: r.invoiceId, kind: r.kind, docNumber: r.invoiceNumber, date: r.movedAt.slice(0, 10), primary: r.customerName ?? "Walk-in", detail, locationName: r.locationName, amount });
+        return mk({ id: `${r.invoiceId}-${r.kind}`, refId: r.invoiceId, kind: r.kind, docNumber: r.invoiceNumber, date: r.movedAt, primary: r.customerName ?? "Walk-in", detail, locationName: r.locationName, amount });
       }),
     ];
-    merged.sort((x, y) => y.date.localeCompare(x.date) || y.docNumber.localeCompare(x.docNumber));
-    return merged;
+    // Group first (order-independent — group fields are sums/MIN, not position-based), then
+    // sort: a group sits at its own date, which groupActivity anchors to its earliest member.
+    const grouped = groupActivity(merged);
+    grouped.sort(byNewest);
+    return grouped;
   }, [g.data, t.data, a.data, o.data, s.data]);
   return { items, loading: g.isLoading || t.isLoading || a.isLoading || o.isLoading || s.isLoading };
 }
@@ -219,7 +306,7 @@ function ActivityFeed({ items, loading, onDetail, limit }: Readonly<{ items: Act
       {show.map((it) => {
         const m = ACT_META[it.kind];
         return (
-          <button key={it.id} type="button" onClick={() => onDetail({ kind: it.kind, id: it.refId })} className="flex w-full items-center gap-3 border-b border-border px-4 py-2.5 text-left last:border-0 hover:bg-accent/50">
+          <button key={it.id} type="button" onClick={() => onDetail(activityRef(it))} className="flex w-full items-center gap-3 border-b border-border px-4 py-2.5 text-left last:border-0 hover:bg-accent/50">
             <span className={`inline-block w-[70px] shrink-0 rounded-full px-2 py-0.5 text-center text-[10px] font-bold ${m.cls}`}>{m.label}</span>
             <div className="min-w-0 flex-1">
               <div className="truncate font-medium text-foreground">{it.primary} <span className="font-mono text-xs text-muted-foreground">{it.docNumber}</span></div>
@@ -255,7 +342,7 @@ function HomeActivityTable({ items, loading, onDetail, limit }: Readonly<{ items
         {!loading && show.map((it) => {
           const m = ACT_META[it.kind];
           return (
-            <tr key={it.id} onClick={() => onDetail({ kind: it.kind, id: it.refId })} className="cursor-pointer border-b border-border/60 last:border-0 hover:bg-accent/40">
+            <tr key={it.id} onClick={() => onDetail(activityRef(it))} className="cursor-pointer border-b border-border/60 last:border-0 hover:bg-accent/40">
               <td className="px-4 py-2.5"><span className={`inline-flex items-center rounded-md px-2 py-1 text-[11px] font-bold ${m.cls}`}>{m.label}</span></td>
               <td className="truncate px-3 py-2.5 font-medium text-foreground">{it.primary}</td>
               <td className="truncate px-3 py-2.5 font-mono text-xs text-muted-foreground">{it.docNumber}</td>
@@ -663,7 +750,9 @@ function StockJournalInner({ role, actionConfig }: { readonly role: Role; readon
   const pageCount = Math.max(1, Math.ceil(balTotal / PAGE));
   const goView = (v: View) => url.set({ view: v === "home" ? null : v, page: null }, "replace");
   const onActivityDetail = (ref: ActivityRef) => {
-    if (ref.kind === "sale" || ref.kind === "reversal" || ref.kind === "return") setInvoiceDetail({ invoiceId: ref.id, kind: ref.kind });
+    if (ref.kind === "grn-group") setDetailDoc({ kind: "grn-group", invoiceNo: ref.invoiceNo, locationId: ref.locationId });
+    else if (ref.kind === "opening-group") setDetailDoc({ kind: "opening-group", date: ref.date, locationId: ref.locationId });
+    else if (ref.kind === "sale" || ref.kind === "reversal" || ref.kind === "return") setInvoiceDetail({ invoiceId: ref.id, kind: ref.kind });
     else setDetailDoc({ kind: ref.kind, id: ref.id });
   };
 

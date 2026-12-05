@@ -12,7 +12,9 @@ import {
   getAdjustment,
   getBalancesForSkus,
   getGrn,
+  getGrnGroupByInvoice,
   getOpeningDoc,
+  getOpeningGroupByDate,
   listNearExpiry,
   lookupProductStock,
   getInvoiceStockLots,
@@ -262,6 +264,15 @@ export const stockRoutes = new Hono<ApiEnv>()
   })
 
   // ── Single-document detail (row-click drawers) ──
+  // Static `/grn/by-invoice` must precede the `/grn/:id` param route so it isn't captured as an id.
+  .get("/grn/by-invoice", async (c) => {
+    requireRole(c, [...OFFICE]);
+    const locationId = c.req.query("locationId");
+    const invoiceNo = c.req.query("invoiceNo");
+    if (!locationId || !invoiceNo) throw new ApiError("INVALID_FIELD", "locationId and invoiceNo are required.", 422);
+    const group = await getGrnGroupByInvoice(getSqlClient(c), { locationId, invoiceNo });
+    return c.json(success(c, { group }));
+  })
   .get("/grn/:id", async (c) => {
     requireRole(c, [...OFFICE]);
     const grn = await getGrn(getSqlClient(c), c.req.param("id"));
@@ -285,6 +296,16 @@ export const stockRoutes = new Hono<ApiEnv>()
     if (!key) throw new ApiError("INVALID_FIELD", "key is required.", 422);
     const opening = await getOpeningDoc(getSqlClient(c), key);
     return c.json(success(c, { opening }));
+  })
+  // Opening same-date combined view — the activity feed collapses every opening
+  // submission for one godown on one date into one row; this returns all their lines.
+  .get("/opening/by-date", async (c) => {
+    requireRole(c, [...OFFICE]);
+    const locationId = c.req.query("locationId");
+    const date = c.req.query("date");
+    if (!locationId || !date) throw new ApiError("INVALID_FIELD", "locationId and date are required.", 422);
+    const group = await getOpeningGroupByDate(getSqlClient(c), { locationId, openingDate: date });
+    return c.json(success(c, { group }));
   })
 
   // ── GRN (goods received → stock in) ──

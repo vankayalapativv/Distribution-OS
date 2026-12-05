@@ -11,16 +11,20 @@ import { litres, rupees, formatDate } from "@/lib/format";
 import { formatMonthYear } from "@/components/form/month-year-field";
 import { errorMessage, type ActionConfig } from "@/lib/api-client";
 import {
-  fetchAdjustmentDetail, fetchGrnDetail, fetchOpeningDetail, fetchTransferDetail,
-  type AdjustmentDetail, type GrnDetail, type OpeningDetail, type TransferDetail,
+  fetchAdjustmentDetail, fetchGrnDetail, fetchGrnGroup, fetchOpeningDetail, fetchOpeningGroup, fetchTransferDetail,
+  type AdjustmentDetail, type GrnDetail, type GrnGroupDetail, type OpeningDetail, type OpeningGroupDetail, type TransferDetail,
 } from "./stock-api";
 import { SkRows } from "./stock-skeletons";
 
-export type DocKind = "grn" | "transfer" | "adjustment" | "opening";
-export interface DocRef { kind: DocKind; id: string }
+export type DocKind = "grn" | "transfer" | "adjustment" | "opening" | "grn-group" | "opening-group";
+/** A single document (by id), or a combined group (same supplier invoice / same opening date). */
+export type DocRef =
+  | { kind: "grn" | "transfer" | "adjustment" | "opening"; id: string }
+  | { kind: "grn-group"; invoiceNo: string; locationId: string }
+  | { kind: "opening-group"; date: string; locationId: string };
 
 const REASON_LABEL: Record<string, string> = { damage: "Damage", count_correction: "Count correction", write_off: "Write-off", expiry: "Expiry", other: "Other" };
-const TITLE: Record<DocKind, string> = { grn: "Stock-in", transfer: "Inter-godown transfer", adjustment: "Stock adjustment", opening: "Opening stock" };
+const TITLE: Record<DocKind, string> = { grn: "Stock-in", transfer: "Inter-godown transfer", adjustment: "Stock adjustment", opening: "Opening stock", "grn-group": "Stock-in (combined)", "opening-group": "Opening stock (combined)" };
 /** Stable keys for the fixed-count meta shimmer blocks (avoids index keys). */
 const DOC_META_KEYS = ["meta-a", "meta-b", "meta-c", "meta-d", "meta-e"];
 
@@ -127,6 +131,34 @@ function GrnBody({ d }: Readonly<{ d: GrnDetail }>) {
   );
 }
 
+function GrnGroupBody({ d }: Readonly<{ d: GrnGroupDetail }>) {
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+        <Meta label="Supplier">{d.supplierName}</Meta>
+        <Meta label="Godown">{d.locationName}</Meta>
+        <Meta label="Supplier invoice">{d.invoiceNo}</Meta>
+        <Meta label="Combined value"><span className="font-mono">{rupees(d.totalValue)}</span></Meta>
+        <Meta label={`Stock-ins (${d.grnNumbers.length})`}><span className="font-mono text-xs">{d.grnNumbers.join(", ")}</span></Meta>
+      </div>
+      <PricedLinesTable lines={d.lines} />
+    </>
+  );
+}
+
+function OpeningGroupBody({ d }: Readonly<{ d: OpeningGroupDetail }>) {
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
+        <Meta label="Godown">{d.locationName}</Meta>
+        <Meta label="Combined value"><span className="font-mono">{rupees(d.totalValue)}</span></Meta>
+        <Meta label="Lines">{d.lineCount}</Meta>
+      </div>
+      <PricedLinesTable lines={d.lines} />
+    </>
+  );
+}
+
 function OpeningBody({ d }: Readonly<{ d: OpeningDetail }>) {
   return (
     <>
@@ -176,15 +208,29 @@ function AdjustmentBody({ d }: Readonly<{ d: AdjustmentDetail }>) {
   );
 }
 
+/** Stable query-key parts for any DocRef (single id, or group params). */
+function docKey(doc: DocRef): string[] {
+  if (doc.kind === "grn-group") return [doc.kind, doc.locationId, doc.invoiceNo];
+  if (doc.kind === "opening-group") return [doc.kind, doc.locationId, doc.date];
+  return [doc.kind, doc.id];
+}
+/** The dialog title once data is loaded — invoice no for a GRN group, doc number otherwise. */
+function docTitle(doc: DocRef, d: GrnDetail | TransferDetail | AdjustmentDetail | OpeningDetail | GrnGroupDetail | OpeningGroupDetail): string {
+  if (doc.kind === "grn-group") return (d as GrnGroupDetail).invoiceNo;
+  return (d as { docNumber: string }).docNumber;
+}
+
 export function StockDocDetailDialog({ actionConfig, doc, onClose }: Readonly<{
   actionConfig: ActionConfig; doc: DocRef; onClose: () => void;
 }>) {
-  const q = useQuery<GrnDetail | TransferDetail | AdjustmentDetail | OpeningDetail>({
-    queryKey: ["stock-doc", doc.kind, doc.id],
+  const q = useQuery<GrnDetail | TransferDetail | AdjustmentDetail | OpeningDetail | GrnGroupDetail | OpeningGroupDetail>({
+    queryKey: ["stock-doc", ...docKey(doc)],
     queryFn: async () => {
       if (doc.kind === "grn") return fetchGrnDetail(actionConfig, doc.id);
       if (doc.kind === "transfer") return fetchTransferDetail(actionConfig, doc.id);
       if (doc.kind === "opening") return fetchOpeningDetail(actionConfig, doc.id);
+      if (doc.kind === "grn-group") return fetchGrnGroup(actionConfig, { locationId: doc.locationId, invoiceNo: doc.invoiceNo });
+      if (doc.kind === "opening-group") return fetchOpeningGroup(actionConfig, { locationId: doc.locationId, date: doc.date });
       return fetchAdjustmentDetail(actionConfig, doc.id);
     },
   });
@@ -194,7 +240,7 @@ export function StockDocDetailDialog({ actionConfig, doc, onClose }: Readonly<{
     <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
       <DialogContent size="lg">
         <DialogHeader>
-          <DialogTitle>{d ? d.docNumber : TITLE[doc.kind]}</DialogTitle>
+          <DialogTitle>{d ? docTitle(doc, d) : TITLE[doc.kind]}</DialogTitle>
           <DialogDescription>{TITLE[doc.kind]}{d ? ` · ${formatDate(d.date)}` : ""}</DialogDescription>
         </DialogHeader>
         <DialogBody className="space-y-4">
@@ -221,6 +267,8 @@ export function StockDocDetailDialog({ actionConfig, doc, onClose }: Readonly<{
             if (doc.kind === "grn") return <GrnBody d={d as GrnDetail} />;
             if (doc.kind === "transfer") return <TransferBody d={d as TransferDetail} />;
             if (doc.kind === "opening") return <OpeningBody d={d as OpeningDetail} />;
+            if (doc.kind === "grn-group") return <GrnGroupBody d={d as GrnGroupDetail} />;
+            if (doc.kind === "opening-group") return <OpeningGroupBody d={d as OpeningGroupDetail} />;
             return <AdjustmentBody d={d as AdjustmentDetail} />;
           })()}
         </DialogBody>

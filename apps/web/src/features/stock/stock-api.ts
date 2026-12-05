@@ -120,7 +120,7 @@ export async function fetchBalances(
   return apiRequest<Paged<BalanceRow>>(cfg, "GET", `/stock/balances?${sp}`);
 }
 
-export interface BalancesSummary { skuCount: number; totalLitres: number; belowReorder: number }
+export interface BalancesSummary { skuCount: number; totalLitres: number; belowReorder: number; stockValue: number }
 export function fetchBalancesSummary(cfg: ActionConfig, locationId?: string): Promise<BalancesSummary> {
   const q = locationId ? `?locationId=${locationId}` : "";
   return apiRequest<BalancesSummary>(cfg, "GET", `/stock/balances/summary${q}`);
@@ -132,10 +132,10 @@ export async function fetchGodownBreakdown(cfg: ActionConfig): Promise<GodownBre
   return (await apiRequest<{ rows: GodownBreakdownRow[] }>(cfg, "GET", "/stock/summary/by-godown")).rows;
 }
 
-export interface GrnDoc { id: string; docNumber: string; date: string; party: string; reference: string | null; locationName: string; value: number; lineCount: number; status: string }
+export interface GrnDoc { id: string; docNumber: string; date: string; party: string; reference: string | null; locationId: string; locationName: string; value: number; lineCount: number; status: string }
 export interface TransferDoc { id: string; docNumber: string; date: string; route: string; lineCount: number; status: string; value: number }
 export interface AdjustmentDoc { id: string; docNumber: string; date: string; reason: string; note: string | null; locationName: string; lineCount: number }
-export interface OpeningDoc { id: string; docNumber: string; date: string; locationName: string; value: number; lineCount: number }
+export interface OpeningDoc { id: string; docNumber: string; date: string; locationId: string; locationName: string; value: number; lineCount: number }
 
 function docQuery<T>(path: string) {
   return (cfg: ActionConfig, f: { locationId?: string; page: number; pageSize: number }) => {
@@ -200,6 +200,24 @@ export async function fetchAdjustmentDetail(cfg: ActionConfig, id: string): Prom
 }
 export async function fetchOpeningDetail(cfg: ActionConfig, id: string): Promise<OpeningDetail> {
   return (await apiRequest<{ opening: OpeningDetail }>(cfg, "GET", `/stock/opening-detail?key=${encodeURIComponent(id)}`)).opening;
+}
+
+// Combined (grouped) views — several GRNs sharing a supplier invoice no, or several
+// opening-stock submissions on one date+godown, shown as one row in the activity feed.
+export interface GrnGroupDetail {
+  invoiceNo: string; supplierName: string; date: string; locationName: string;
+  grnNumbers: string[]; totalValue: number; lines: GrnDetailLine[];
+}
+export interface OpeningGroupDetail {
+  date: string; docNumber: string; locationName: string; totalValue: number; lineCount: number; lines: OpeningDetailLine[];
+}
+export async function fetchGrnGroup(cfg: ActionConfig, f: { locationId: string; invoiceNo: string }): Promise<GrnGroupDetail> {
+  const qs = `locationId=${encodeURIComponent(f.locationId)}&invoiceNo=${encodeURIComponent(f.invoiceNo)}`;
+  return (await apiRequest<{ group: GrnGroupDetail }>(cfg, "GET", `/stock/grn/by-invoice?${qs}`)).group;
+}
+export async function fetchOpeningGroup(cfg: ActionConfig, f: { locationId: string; date: string }): Promise<OpeningGroupDetail> {
+  const qs = `locationId=${encodeURIComponent(f.locationId)}&date=${encodeURIComponent(f.date)}`;
+  return (await apiRequest<{ group: OpeningGroupDetail }>(cfg, "GET", `/stock/opening/by-date?${qs}`)).group;
 }
 
 export async function fetchMovements(

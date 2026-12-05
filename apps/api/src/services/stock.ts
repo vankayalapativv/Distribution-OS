@@ -250,16 +250,36 @@ export async function listBalances(sql: SqlClient, f: BalanceFilters) {
  *  distinct SKUs on hand, total litres on hand, and how many are below reorder. */
 export async function balancesSummary(sql: SqlClient, f: { locationId?: string | null }) {
   const loc = f.locationId?.trim() || null;
+  // On-hand counts/litres come from stock_balances; the ₹ value is the landed
+  // cost (ex-GST) of what's on hand, summed from stock_lots (qty_units × rate,
+  // rate per pack unit). Stock-in and opening always carry a rate; stock added
+  // by a positive adjustment has no cost basis (null rate) and is deliberately
+  // excluded — so the value is the cost of *costed* stock and can read lower
+  // than the litre/SKU cards when adjustment-added stock exists. One round-trip
+  // via a cross join (each aggregate yields exactly one row).
   const [r] = await sql`
     /* balances_summary */
-    select
-      count(*) filter (where qty_units > 0) as "skuCount",
-      coalesce(sum(qty_units * pack_size_litres) filter (where qty_units > 0), 0) as "totalLitres",
-      count(*) filter (where reorder_level is not null and qty_units < reorder_level) as "belowReorder"
-    from stock_balances
-    where (${loc}::uuid is null or location_id = ${loc}::uuid)
+    select b."skuCount", b."totalLitres", b."belowReorder", v."stockValue"
+    from (
+      select
+        count(*) filter (where qty_units > 0) as "skuCount",
+        coalesce(sum(qty_units * pack_size_litres) filter (where qty_units > 0), 0) as "totalLitres",
+        count(*) filter (where reorder_level is not null and qty_units < reorder_level) as "belowReorder"
+      from stock_balances
+      where (${loc}::uuid is null or location_id = ${loc}::uuid)
+    ) b
+    cross join (
+      select coalesce(sum(qty_units * rate), 0) as "stockValue"
+      from stock_lots
+      where qty_units > 0 and (${loc}::uuid is null or location_id = ${loc}::uuid)
+    ) v
   `;
-  return { skuCount: num(r?.skuCount ?? 0), totalLitres: round2(num(r?.totalLitres ?? 0)), belowReorder: num(r?.belowReorder ?? 0) };
+  return {
+    skuCount: num(r?.skuCount ?? 0),
+    totalLitres: round2(num(r?.totalLitres ?? 0)),
+    belowReorder: num(r?.belowReorder ?? 0),
+    stockValue: round2(num(r?.stockValue ?? 0)),
+  };
 }
 
 export interface AvailableStockPack {
@@ -459,7 +479,8 @@ export async function listGrns(sql: SqlClient, f: DocListFilter) {
   const rows = await sql`
     /* list_grns */
     select g.id, g.grn_number as "grnNumber", g.received_date as "receivedDate", g.supplier_name as "supplierName",
-           g.supplier_invoice_no as "supplierInvoiceNo", l.name as "locationName", g.total_value as "totalValue", g.status,
+           g.supplier_invoice_no as "supplierInvoiceNo", g.location_id as "locationId", l.name as "locationName",
+           g.total_value as "totalValue", g.status,
            (select count(*) from goods_receipt_items gi where gi.grn_id = g.id) as "lineCount",
            count(*) over () as "totalCount"
     from goods_receipts g join stock_locations l on l.id = g.location_id
@@ -471,7 +492,7 @@ export async function listGrns(sql: SqlClient, f: DocListFilter) {
     rows: rows.map((r) => ({
       id: str(r.id), docNumber: str(r.grnNumber), date: str(r.receivedDate),
       party: str(r.supplierName), reference: r.supplierInvoiceNo == null ? null : str(r.supplierInvoiceNo),
-      locationName: str(r.locationName), value: num(r.totalValue), lineCount: num(r.lineCount), status: str(r.status),
+      locationId: str(r.locationId), locationName: str(r.locationName), value: num(r.totalValue), lineCount: num(r.lineCount), status: str(r.status),
     })),
     total: rows.length > 0 ? num(rows[0].totalCount) : 0, page, pageSize,
   };
@@ -566,7 +587,7 @@ export async function listOpenings(sql: SqlClient, f: DocListFilter) {
     rows: rows.map((r) => ({
       id: `${str(r.locationId)}__${str(r.createdAt)}`,
       docNumber: openingDocNumber(str(r.openingDate)),
-      date: str(r.openingDate), locationName: str(r.locationName),
+      date: str(r.openingDate), locationId: str(r.locationId), locationName: str(r.locationName),
       value: num(r.totalValue), lineCount: num(r.lineCount),
     })),
     total: rows.length > 0 ? num(rows[0].totalCount) : 0, page, pageSize,
@@ -574,6 +595,20 @@ export async function listOpenings(sql: SqlClient, f: DocListFilter) {
 }
 
 // ── Single-document detail (row-click drawers) ──
+
+/** Map one stock-document line row — shared by GRN + opening detail and the
+ *  grouped (by-invoice / by-date) combined views so they render identically. */
+function stockDocLine(r: Record<string, unknown>) {
+  return {
+    productName: str(r.productName), packSizeLitres: num(r.packSizeLitres), unit: stockUnit(r.unit), brand: r.brand == null ? null : str(r.brand),
+    qtyUnits: num(r.qtyUnits), rate: r.rate == null ? null : num(r.rate), amount: r.amount == null ? null : num(r.amount),
+    batchNumber: r.batchNumber == null ? null : str(r.batchNumber),
+    expiryDate: r.expiryDate == null ? null : str(r.expiryDate),
+    rackNo: r.rackNo == null ? null : str(r.rackNo),
+    shelfNo: r.shelfNo == null ? null : str(r.shelfNo),
+    binNo: r.binNo == null ? null : str(r.binNo),
+  };
+}
 
 /** One GRN with its line items. */
 export async function getGrn(sql: SqlClient, id: string) {
@@ -599,15 +634,50 @@ export async function getGrn(sql: SqlClient, id: string) {
     supplierInvoiceNo: h.supplierInvoiceNo == null ? null : str(h.supplierInvoiceNo),
     locationName: str(h.locationName), totalValue: num(h.totalValue), status: str(h.status),
     note: h.note == null ? null : str(h.note),
-    lines: lines.map((r) => ({
-      productName: str(r.productName), packSizeLitres: num(r.packSizeLitres), unit: stockUnit(r.unit), brand: r.brand == null ? null : str(r.brand),
-      qtyUnits: num(r.qtyUnits), rate: r.rate == null ? null : num(r.rate), amount: r.amount == null ? null : num(r.amount),
-      batchNumber: r.batchNumber == null ? null : str(r.batchNumber),
-      expiryDate: r.expiryDate == null ? null : str(r.expiryDate),
-      rackNo: r.rackNo == null ? null : str(r.rackNo),
-      shelfNo: r.shelfNo == null ? null : str(r.shelfNo),
-      binNo: r.binNo == null ? null : str(r.binNo),
-    })),
+    lines: lines.map(stockDocLine),
+  };
+}
+
+/** Combined view of every GRN sharing one supplier invoice number at a godown —
+ *  the activity feed collapses same-invoice stock-ins into one row (the splitting
+ *  happens when each product is recorded as its own single-line GRN). Returns the
+ *  member GRN numbers + all their line items merged, costed total summed. */
+export async function getGrnGroupByInvoice(sql: SqlClient, f: { locationId: string; invoiceNo: string }) {
+  // One query (one round-trip, nothing wasted on a miss): every line of every GRN under
+  // this invoice+godown, each row carrying its GRN's header fields. LEFT JOIN so a GRN with
+  // no line items still appears (contributing to the member list + total, not to the lines).
+  // Header-level facts (member GRN numbers, per-GRN total, earliest date) are deduped by GRN.
+  const rows = await sql`
+    /* grn_group */
+    select g.grn_number as "grnNumber", g.supplier_name as "supplierName", g.received_date as "receivedDate",
+           g.total_value as "grnTotalValue", l.name as "locationName",
+           p.product_name as "productName", gi.pack_size_litres as "packSizeLitres", p.unit, gi.brand,
+           gi.qty_units as "qtyUnits", gi.rate, gi.amount,
+           gi.batch_number as "batchNumber", gi.expiry_date as "expiryDate",
+           gi.rack_no as "rackNo", gi.shelf_no as "shelfNo", gi.bin_no as "binNo"
+    from goods_receipts g
+    join stock_locations l on l.id = g.location_id
+    left join goods_receipt_items gi on gi.grn_id = g.id
+    left join products p on p.id = gi.product_id
+    where g.location_id = ${f.locationId}::uuid and g.supplier_invoice_no = ${f.invoiceNo}
+    order by g.created_at, p.product_name
+  `;
+  if (rows.length === 0) throw new ApiError("NOT_FOUND", "No stock-in found for this invoice.", 404);
+  // Dedupe to one entry per member GRN (rows are in created_at order, so the Map keeps it):
+  // member GRN numbers, the sum of each GRN's header total_value, and the earliest received date.
+  const grn = new Map<string, { total: number; received: string }>();
+  for (const r of rows) {
+    const n = str(r.grnNumber);
+    if (!grn.has(n)) grn.set(n, { total: num(r.grnTotalValue), received: str(r.receivedDate) });
+  }
+  const members = [...grn.values()];
+  const totalValue = members.reduce((s, v) => s + v.total, 0);
+  // Earliest received date — matches the activity row, which anchors the group to MIN(date).
+  const date = members.reduce((min, v) => (v.received < min ? v.received : min), members[0].received);
+  return {
+    invoiceNo: f.invoiceNo, supplierName: str(rows[0].supplierName), date,
+    locationName: str(rows[0].locationName), grnNumbers: [...grn.keys()],
+    totalValue: round2(totalValue), lines: rows.filter((r) => r.productName != null).map(stockDocLine),
   };
 }
 
@@ -808,14 +878,34 @@ export async function getOpeningDoc(sql: SqlClient, key: string) {
   return {
     id: key, docNumber: openingDocNumber(str(h.openingDate)), date: str(h.openingDate),
     locationName: str(h.locationName), totalValue: round2(totalValue), lineCount: lines.length,
-    lines: lines.map((r) => ({
-      productName: str(r.productName), packSizeLitres: num(r.packSizeLitres), unit: stockUnit(r.unit),
-      brand: r.brand == null ? null : str(r.brand),
-      qtyUnits: num(r.qtyUnits), rate: r.rate == null ? null : num(r.rate), amount: r.amount == null ? null : num(r.amount),
-      batchNumber: r.batchNumber == null ? null : str(r.batchNumber),
-      expiryDate: r.expiryDate == null ? null : str(r.expiryDate),
-      rackNo: r.rackNo == null ? null : str(r.rackNo), shelfNo: r.shelfNo == null ? null : str(r.shelfNo), binNo: r.binNo == null ? null : str(r.binNo),
-    })),
+    lines: lines.map(stockDocLine),
+  };
+}
+
+/** Combined view of every opening-stock submission for one godown on one date — the
+ *  activity feed collapses same-date opening entries (each submission is its own pseudo-doc,
+ *  keyed by created_at) into one row. Returns all their line items merged + the costed total. */
+export async function getOpeningGroupByDate(sql: SqlClient, f: { locationId: string; openingDate: string }) {
+  const lines = await sql`
+    /* opening_group_lines */
+    select p.product_name as "productName", o.pack_size_litres as "packSizeLitres", p.unit, o.brand,
+           o.qty_units as "qtyUnits", o.rate, o.amount,
+           o.batch_number as "batchNumber", o.expiry_date as "expiryDate",
+           o.rack_no as "rackNo", o.shelf_no as "shelfNo", o.bin_no as "binNo",
+           l.name as "locationName", o.opening_date as "openingDate"
+    from opening_stock_items o
+    join products p on p.id = o.product_id
+    join stock_locations l on l.id = o.location_id
+    where o.location_id = ${f.locationId}::uuid and o.opening_date = ${f.openingDate}::date
+    order by p.product_name
+  `;
+  if (lines.length === 0) throw new ApiError("NOT_FOUND", "No opening stock found for this date.", 404);
+  const h = lines[0];
+  const totalValue = lines.reduce((s, r) => s + (r.amount == null ? 0 : num(r.amount)), 0);
+  return {
+    date: str(h.openingDate), docNumber: openingDocNumber(str(h.openingDate)),
+    locationName: str(h.locationName), totalValue: round2(totalValue), lineCount: lines.length,
+    lines: lines.map(stockDocLine),
   };
 }
 

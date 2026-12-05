@@ -28,6 +28,7 @@ import {
   updateCustomerStatus,
 } from "../services/customers";
 import { getCustomerVisits } from "../services/customer-visits";
+import { getCustomerPromiseTrail } from "../services/customer-promise-trail";
 import {
   getReassignPreview,
   listReassignCustomers,
@@ -227,6 +228,16 @@ export const customersRoutes = new Hono<ApiEnv>()
       num(q.pageSize) ?? 8,
     );
     return c.json(success(c, result));
+  })
+  // "Since last payment" promise trail for the mobile SE customer page: the last
+  // collection as the anchor + every visit since it (date + checkout note), so the
+  // SE sees unfulfilled payment promises. SE allowed, scoped to own customers.
+  .get("/:id/promise-trail", async (c) => {
+    const auth = requireRole(c, ["SALES_EXECUTIVE", "SUPER_ADMIN", "MANAGER", "ACCOUNTANT"]);
+    const sql = getSqlClient(c);
+    await assertCustomerVisible(sql, { userId: auth.userId!, role: auth.role }, c.req.param("id"));
+    const trail = await getCustomerPromiseTrail(sql, c.req.param("id"));
+    return c.json(success(c, trail));
   })
   // ── Customer reassignment (SUPER_ADMIN moves ownership between SEs) ───────────
   // Per-customer only — there is no bulk endpoint. The list is the browse-and-pick

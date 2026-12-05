@@ -7,7 +7,7 @@ import { OrderDetailSheet, type OrderSheetTarget } from "../../components/order-
 import { ActionRow } from "../../components/customer/action-row";
 import { CheckInButton } from "../../components/customer/check-in-button";
 import { CollectionsSection } from "../../components/customer/collections-section";
-import { FollowupCard } from "../../components/customer/followup-card";
+import { PromiseTrailCard } from "../../components/customer/promise-trail-card";
 import { CustomerSkeleton } from "../../components/customer/customer-skeleton";
 import { HeroCard } from "../../components/customer/hero-card";
 import { OrdersSection } from "../../components/customer/orders-section";
@@ -83,7 +83,6 @@ export default function CustomerDetailScreen() {
             confirmed={headerQuery.isFetchedAfterMount}
             onPress={() => void onVisitPress()}
           />
-          {!isAdmin && <FollowupCard customerId={id!} token={token} />}
           <ActionRow
             id={id!}
             customerName={customerName}
@@ -92,6 +91,7 @@ export default function CustomerDetailScreen() {
             isAdmin={isAdmin}
             onMarket={() => setMarketSheet(true)}
           />
+          {!isAdmin && <PromiseTrailCard customerId={id!} token={token} />}
           <OrdersSection query={ordersQuery} onOpen={(o) => setOrderSheet({ orderId: o.id, fulfillmentStatus: o.fulfillmentStatus })} />
           <CollectionsSection query={collectionsQuery} />
           {!isAdmin && <PhotosSection state={photos} token={token} />}

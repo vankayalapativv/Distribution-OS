@@ -22,7 +22,7 @@ vi.mock("../../components/customer/top-bar", () => ({ CustomerTopBar: ({ name }:
 vi.mock("../../components/customer/customer-skeleton", () => ({ CustomerSkeleton: () => <span>skeleton</span> }));
 vi.mock("../../components/customer/hero-card", () => ({ HeroCard: () => <span>hero</span> }));
 vi.mock("../../components/customer/check-in-button", () => ({ CheckInButton: ({ onPress }: { onPress: () => void }) => <button type="button" onClick={onPress}>checkin</button> }));
-vi.mock("../../components/customer/followup-card", () => ({ FollowupCard: () => <span>followup</span> }));
+vi.mock("../../components/customer/promise-trail-card", () => ({ PromiseTrailCard: () => <span>promise-trail</span> }));
 vi.mock("../../components/customer/action-row", () => ({ ActionRow: ({ onMarket, isAdmin }: { onMarket: () => void; isAdmin: boolean }) => <button type="button" onClick={onMarket}>market-{String(isAdmin)}</button> }));
 vi.mock("../../components/customer/orders-section", () => ({ OrdersSection: ({ onOpen }: { onOpen: (o: unknown) => void }) => <button type="button" onClick={() => onOpen({ id: "o1", fulfillmentStatus: "delivered" })}>open-order</button> }));
 vi.mock("../../components/customer/collections-section", () => ({ CollectionsSection: () => <span>collections</span> }));
@@ -54,7 +54,7 @@ describe("CustomerDetailScreen", () => {
     setup();
     render(<CustomerDetailScreen />);
     expect(screen.getByText("hero")).toBeInTheDocument();
-    expect(screen.getByText("followup")).toBeInTheDocument(); // SE → follow-up card
+    expect(screen.getByText("promise-trail")).toBeInTheDocument(); // SE → promise-trail card
     expect(screen.getByText("photos")).toBeInTheDocument();
     fireEvent.click(screen.getByText("checkin"));
     // Market capture sheet open → close.
@@ -70,7 +70,7 @@ describe("CustomerDetailScreen", () => {
     setup("SUPER_ADMIN", { headerQuery: { data: { legalName: null, customerName: "Acme", creditBlocked: true, customerCode: null }, isPending: false, isFetchedAfterMount: false }, creditQuery: { data: null, isPending: false } });
     render(<CustomerDetailScreen />);
     expect(screen.getByText("market-true")).toBeInTheDocument();
-    expect(screen.queryByText("followup")).not.toBeInTheDocument();
+    expect(screen.queryByText("promise-trail")).not.toBeInTheDocument();
     expect(screen.queryByText("photos")).not.toBeInTheDocument();
   });
 

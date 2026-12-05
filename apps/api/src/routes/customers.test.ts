@@ -124,6 +124,18 @@ vi.mock("@neondatabase/serverless", () => ({
       return [{ invoiceOverdue: true, openingOverdue: false }];
     }
 
+    // SE visibility gate: CUSTOMER_ID is the SE's own customer; anything else 404s.
+    if (query.includes("assert_customer_visible")) {
+      return values.includes(CUSTOMER_ID) ? [{ id: CUSTOMER_ID }] : [];
+    }
+    // Promise-trail: last collection anchor + the visits since it.
+    if (query.includes("promise_trail_anchor")) {
+      return [{ amount: "5000", mode: "cash", date: "2026-11-01" }];
+    }
+    if (query.includes("promise_trail_visits")) {
+      return [{ id: "v1", visitDate: "2026-11-10", note: "payment sir", orderCode: null }];
+    }
+
     return [];
   },
 }));
@@ -745,6 +757,52 @@ describe("customers routes", () => {
       const { default: app } = await import("../index");
       const res = await app.request(`/api/v1/customers/${FOREIGN_ID}/invoices`, { headers: headers("neon-se") }, env);
       expect(res.status).toBe(404);
+    });
+  });
+
+  // ── GET /customers/:id/promise-trail (mobile "since last payment") ───────────
+  describe("GET /customers/:id/promise-trail", () => {
+    const FOREIGN_ID = "00000000-0000-4000-8000-000000000599";
+
+    test("SE gets the promise trail for their own customer (anchor + visits)", async () => {
+      const { default: app } = await import("../index");
+      const res = await app.request(
+        `/api/v1/customers/${CUSTOMER_ID}/promise-trail`,
+        { headers: headers("neon-se") },
+        env,
+      );
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.data).toMatchObject({
+        anchor: { amount: 5000, mode: "cash", date: "2026-11-01" },
+        visits: [{ id: "v1", visitDate: "2026-11-10", note: "payment sir", orderCode: null }],
+      });
+    });
+
+    test("office role (accountant) can read it too", async () => {
+      const { default: app } = await import("../index");
+      const res = await app.request(
+        `/api/v1/customers/${CUSTOMER_ID}/promise-trail`,
+        { headers: headers("neon-accountant") },
+        env,
+      );
+      expect(res.status).toBe(200);
+    });
+
+    test("SE reading a FOREIGN customer's trail → 404", async () => {
+      const { default: app } = await import("../index");
+      const res = await app.request(
+        `/api/v1/customers/${FOREIGN_ID}/promise-trail`,
+        { headers: headers("neon-se") },
+        env,
+      );
+      expect(res.status).toBe(404);
+    });
+
+    test("unauthenticated → 401", async () => {
+      const { default: app } = await import("../index");
+      const res = await app.request(`/api/v1/customers/${CUSTOMER_ID}/promise-trail`, {}, env);
+      expect(res.status).toBe(401);
     });
   });
 });

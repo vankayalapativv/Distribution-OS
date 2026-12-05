@@ -106,22 +106,3 @@ export function ExpiringSkeleton({ rows = 5 }: Readonly<{ rows?: number }>) {
     </div>
   );
 }
-
-/** Activity-feed shimmer — kind pill · primary/secondary · date. */
-export function ActivitySkeleton({ rows = 6 }: Readonly<{ rows?: number }>) {
-  const keys = useKeys(rows);
-  return (
-    <div>
-      {keys.map((k) => (
-        <div key={k} className="flex items-center gap-3 border-b border-border px-4 py-3 last:border-0">
-          <Shimmer className="h-5 w-[70px] shrink-0 rounded-full" />
-          <div className="flex min-w-0 flex-1 flex-col gap-2">
-            <Shimmer className="h-5 w-52 max-w-full" />
-            <Shimmer className="h-3 w-36" />
-          </div>
-          <Shimmer className="h-4 w-16 shrink-0" />
-        </div>
-      ))}
-    </div>
-  );
-}

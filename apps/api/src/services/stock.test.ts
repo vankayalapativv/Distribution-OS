@@ -21,6 +21,7 @@ import {
   listGrns,
   listMovements,
   listNearExpiry,
+  listStockActivity,
   listSkus,
   listTransfers,
   lookupProductStock,
@@ -702,5 +703,93 @@ describe("postOpening (session branches)", () => {
     });
     expect(res).toEqual({ posted: 1 });
     expect(calledTag(sql, "create_opening_item")).toBe(true);
+  });
+});
+
+describe("listStockActivity", () => {
+  const PAGE_ROWS = [
+    { kind: "grn", the_date: "2026-06-04", doc_number: "1026005567", party: "Star Automotives", location_name: "Main",
+      value: "711226.80", line_count: 12, ref_id: null, group_kind: "grn-group", group_key: "1026005567", location_id: "l1", customer_id: null },
+    { kind: "sale", the_date: "2026-06-02", doc_number: "SA/2026-27/00005", party: "Lakshmi", location_name: "Main",
+      value: "7000", line_count: 1, ref_id: "inv-5", group_kind: null, group_key: null, location_id: "l1", customer_id: "cust-1" },
+    { kind: "adjustment", the_date: "2026-06-01", doc_number: "ADJ-00001", party: null, location_name: "Main",
+      value: null, line_count: 1, ref_id: "adj-1", group_kind: null, group_key: null, location_id: "l1", customer_id: null },
+  ];
+
+  it("maps rows (date/value/null party) and returns the count's total", async () => {
+    const sql = makeSql({ stock_activity_count: [{ total: 3 }], stock_activity: PAGE_ROWS });
+    const res = await listStockActivity(sql, { page: 1, pageSize: 8 });
+    expect(res.total).toBe(3);
+    expect(res.rows[0]).toMatchObject({ kind: "grn", docNumber: "1026005567", date: "2026-06-04", value: 711226.8, groupKind: "grn-group", groupKey: "1026005567", party: "Star Automotives" });
+    expect(res.rows[1]).toMatchObject({ kind: "sale", refId: "inv-5", customerId: "cust-1", groupKind: null });
+    // adjustment has no party and no value
+    expect(res.rows[2].party).toBeNull();
+    expect(res.rows[2].value).toBeNull();
+  });
+
+  it("no filters → no OUTER where (the union's own inner WHEREs aside)", async () => {
+    const sql = makeSql({ stock_activity_count: [{ total: 0 }], stock_activity: [] });
+    await listStockActivity(sql, {});
+    const page = sql.calls.find((c) => c.tag === "stock_activity")!;
+    // The outer WHERE (if any) immediately follows the union alias `) u`.
+    expect(page.text).not.toMatch(/\)\s*u\s+where /);
+    expect(page.text).toMatch(/order by u\.sort_ts desc/);
+  });
+
+  it("search + type + customer each add a bound condition", async () => {
+    const sql = makeSql({ stock_activity_count: [{ total: 0 }], stock_activity: [] });
+    await listStockActivity(sql, { search: "fuchs 15w40", type: "sale", customerId: "cust-1", sort: "value", dir: "asc" });
+    const page = sql.calls.find((c) => c.tag === "stock_activity")!;
+    // two search tokens → two ILIKE conditions over the normalized blob
+    expect(page.text).toMatch(/u\.search_blob/);
+    expect(page.text.match(/ilike/gi)!.length).toBe(2);
+    expect(page.text).toMatch(/u\.kind = \$/);
+    expect(page.text).toMatch(/u\.customer_id = \$\d+::uuid/);
+    expect(page.text).toMatch(/order by u\.value asc/);
+    expect(page.params).toContain("sale");
+    expect(page.params).toContain("cust-1");
+    expect(page.params).toContain("%fuchs%");
+    expect(page.params).toContain("%15w40%");
+  });
+
+  it("ignores an unknown type value (not one of the seven kinds)", async () => {
+    const sql = makeSql({ stock_activity_count: [{ total: 0 }], stock_activity: [] });
+    await listStockActivity(sql, { type: "bogus" });
+    const page = sql.calls.find((c) => c.tag === "stock_activity")!;
+    expect(page.text).not.toMatch(/u\.kind = \$/);
+  });
+
+  it("builds the product-name search blob ONLY when something is searched", async () => {
+    const plain = makeSql({ stock_activity_count: [{ total: 0 }], stock_activity: [] });
+    await listStockActivity(plain, {});
+    const plainPage = plain.calls.find((c) => c.tag === "stock_activity")!;
+    // No search → cheap null blob, none of the per-branch product string_aggs run.
+    expect(plainPage.text).not.toMatch(/string_agg\(distinct p\.product_name/);
+    expect(plainPage.text).toMatch(/null::text as search_blob/);
+
+    const searched = makeSql({ stock_activity_count: [{ total: 0 }], stock_activity: [] });
+    await listStockActivity(searched, { search: "titan" });
+    const searchedPage = searched.calls.find((c) => c.tag === "stock_activity")!;
+    expect(searchedPage.text).toMatch(/string_agg\(distinct p\.product_name/);
+  });
+
+  it("collapses invoiced stock-ins only when ≥2 share an invoice; singletons fall through", async () => {
+    const sql = makeSql({ stock_activity_count: [{ total: 0 }], stock_activity: [] });
+    await listStockActivity(sql, {});
+    const page = sql.calls.find((c) => c.tag === "stock_activity")!;
+    // grn-group row requires >1 member; a lone invoiced GRN is caught by the plain branch.
+    expect(page.text).toMatch(/having count\(\*\) > 1/);
+    expect(page.text).toMatch(/not exists \(select 1 from goods_receipts g2/);
+  });
+
+  it("collapses openings only when ≥2 submissions share a date; a lone one keeps a single-doc ref", async () => {
+    const sql = makeSql({ stock_activity_count: [{ total: 0 }], stock_activity: [] });
+    await listStockActivity(sql, {});
+    const page = sql.calls.find((c) => c.tag === "stock_activity")!;
+    // opening-group needs >1 submission; the lone-submission branch keys by created_at.
+    expect(page.text).toMatch(/having count\(distinct o\.created_at\) > 1/);
+    expect(page.text).toMatch(/having count\(distinct o\.created_at\) = 1/);
+    // the single-opening ref matches getOpeningDoc's `${locationId}__${createdAt}` key.
+    expect(page.text).toMatch(/o\.location_id::text \|\| '__' \|\| max\(o\.created_at\)::text/);
   });
 });

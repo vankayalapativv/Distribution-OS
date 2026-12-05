@@ -170,6 +170,25 @@ export const fetchTransfers = docQuery<TransferDoc>("/stock/transfers");
 export const fetchAdjustments = docQuery<AdjustmentDoc>("/stock/adjustments");
 export const fetchOpenings = docQuery<OpeningDoc>("/stock/openings");
 
+/** One row of the server-paginated unified activity feed (`GET /stock/activity`).
+ *  `groupKind`/`groupKey`/`locationId` let a row open the combined-view drawer;
+ *  `customerId` is set only on invoice rows. `usePagedTable` calls the endpoint
+ *  directly, so there is no dedicated fetcher — this type feeds the columns. */
+export interface StockActivityRow {
+  kind: "grn" | "transfer" | "adjustment" | "opening" | "sale" | "reversal" | "return";
+  docNumber: string;
+  date: string;
+  party: string | null;
+  locationName: string | null;
+  value: number | null;
+  lineCount: number;
+  refId: string | null;
+  groupKind: "grn-group" | "opening-group" | null;
+  groupKey: string | null;
+  locationId: string | null;
+  customerId: string | null;
+}
+
 // ── Single-document detail (row-click drawers) ──
 export interface GrnDetailLine {
   productName: string; packSizeLitres: number; unit: StockUnit; brand: string | null; qtyUnits: number; rate: number | null; amount: number | null;

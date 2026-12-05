@@ -10,7 +10,7 @@
 import type { SqlClient } from "../lib/db";
 import { ApiError } from "../lib/errors";
 import { isUniqueViolation, retryOnUniqueViolation } from "../lib/pg-errors";
-import { SEARCH_ALNUM_STRIP, searchKey } from "../lib/pagination";
+import { SEARCH_ALNUM_STRIP, buildSearchConds, normalizedCol, resolvePage, resolveSort, searchKey } from "../lib/pagination";
 import { num, str } from "./orders-shared";
 import {
   balanceStmt,
@@ -1248,6 +1248,248 @@ export async function listInvoiceStockActivity(sql: SqlClient, f: { locationId?:
       value: kind === "sale" && r.value != null ? num(r.value) : null, movedAt: str(r.movedAt),
     };
   });
+}
+
+// ── Unified activity feed (server-side: search + type/party filter + paging) ──
+// One UNION ALL over the five document sources, grouped the same way the old
+// client merge did (split stock-ins collapse per supplier invoice; opening
+// submissions collapse per date) but now across the WHOLE dataset, so paging,
+// `?search=`, `?type=` and `?customerId=` are decided in SQL. Positional
+// `sql.query` form (mirrors services/logistics.ts) composes the dynamic WHERE;
+// RLS on every source table scopes it to the enterprise (no manual filter).
+// `search_blob` per branch = doc number ‖ party ‖ the doc's product names, so
+// `?search=` matches party, document code AND SKU in one normalized ILIKE.
+
+export interface StockActivityRow {
+  kind: "grn" | "transfer" | "adjustment" | "opening" | "sale" | "reversal" | "return";
+  docNumber: string;
+  date: string;
+  party: string | null;
+  locationName: string | null;
+  value: number | null;
+  lineCount: number;
+  refId: string | null;
+  groupKind: "grn-group" | "opening-group" | null;
+  groupKey: string | null;
+  locationId: string | null;
+  customerId: string | null;
+}
+
+const STOCK_ACTIVITY_SORTS: Record<string, string> = {
+  date: "u.sort_ts",
+  value: "u.value",
+};
+
+const STOCK_ACTIVITY_KINDS = new Set(["grn", "transfer", "adjustment", "opening", "sale", "reversal", "return"]);
+
+// The 14-column UNION. Column NAMES come from the first branch (aliased in full);
+// every branch keeps the same column order + compatible types (explicit casts on
+// the first branch and on every NULL literal). `withBlob` gates the per-row
+// `search_blob` (party ‖ doc ‖ product names): it is ONLY read by the `?search=`
+// predicate, so when nothing is searched we emit a cheap `null::text` instead of
+// paying for each branch's `string_agg(product_name)` subquery on every page load.
+function stockActivityUnion(withBlob: boolean): string {
+  const blob = (expr: string) => (withBlob ? expr : "null::text");
+  // Openings are keyed by SUBMISSION (one per created_at); the blob is shared by
+  // both opening sub-branches (the ≥2-submission group and the lone submission).
+  const openingBlob = blob(`('OPEN-' || to_char(o.opening_date, 'YYYYMMDD') || ' ' ||
+      coalesce(string_agg(distinct p.product_name, ' '), ''))`);
+  return `
+  -- ≥2 stock-ins sharing a supplier invoice collapse into one grn-group row
+  select
+    'grn'::text as kind,
+    min(g.received_date)::timestamptz as sort_ts,
+    min(g.received_date)::date as the_date,
+    g.supplier_invoice_no as doc_number,
+    max(g.supplier_name) as party,
+    g.location_id as location_id,
+    max(l.name) as location_name,
+    sum(g.total_value)::numeric as value,
+    sum((select count(*) from goods_receipt_items gi where gi.grn_id = g.id))::int as line_count,
+    null::text as ref_id,
+    'grn-group'::text as group_kind,
+    g.supplier_invoice_no as group_key,
+    null::uuid as customer_id,
+    ${blob(`(g.supplier_invoice_no || ' ' || coalesce(max(g.supplier_name), '') || ' ' ||
+      coalesce((select string_agg(distinct p.product_name, ' ') from goods_receipt_items gi
+        join goods_receipts g2 on g2.id = gi.grn_id left join products p on p.id = gi.product_id
+        where g2.location_id = g.location_id and g2.supplier_invoice_no = g.supplier_invoice_no), ''))`)} as search_blob
+  from goods_receipts g join stock_locations l on l.id = g.location_id
+  where g.supplier_invoice_no is not null
+  group by g.location_id, g.supplier_invoice_no
+  having count(*) > 1
+
+  union all
+  -- a stock-in with no invoice, OR the only one for its (location, invoice), stays its own row
+  select
+    'grn'::text, g.received_date::timestamptz, g.received_date::date,
+    g.grn_number, g.supplier_name, g.location_id, l.name,
+    g.total_value::numeric,
+    (select count(*) from goods_receipt_items gi where gi.grn_id = g.id)::int,
+    g.id::text, null::text, null::text, null::uuid,
+    ${blob(`(g.grn_number || ' ' || coalesce(g.supplier_name, '') || ' ' ||
+      coalesce((select string_agg(distinct p.product_name, ' ') from goods_receipt_items gi
+        left join products p on p.id = gi.product_id where gi.grn_id = g.id), ''))`)}
+  from goods_receipts g join stock_locations l on l.id = g.location_id
+  where g.supplier_invoice_no is null
+     or not exists (select 1 from goods_receipts g2
+          where g2.location_id = g.location_id
+            and g2.supplier_invoice_no = g.supplier_invoice_no and g2.id <> g.id)
+
+  union all
+  -- ≥2 opening submissions on the same date + godown collapse into one opening-group row
+  select
+    'opening'::text, o.opening_date::timestamptz, o.opening_date::date,
+    'OPEN-' || to_char(o.opening_date, 'YYYYMMDD'),
+    null::text, o.location_id, max(l.name),
+    coalesce(sum(o.amount), 0)::numeric, count(*)::int,
+    null::text, 'opening-group'::text, o.opening_date::text, null::uuid,
+    ${openingBlob}
+  from opening_stock_items o join stock_locations l on l.id = o.location_id
+    left join products p on p.id = o.product_id
+  group by o.location_id, o.opening_date
+  having count(distinct o.created_at) > 1
+
+  union all
+  -- a single opening submission stays its own row (ref = locationId__createdAt, so it
+  -- opens the same single-doc drawer as the home card — matches client groupActivity)
+  select
+    'opening'::text, o.opening_date::timestamptz, o.opening_date::date,
+    'OPEN-' || to_char(o.opening_date, 'YYYYMMDD'),
+    null::text, o.location_id, max(l.name),
+    coalesce(sum(o.amount), 0)::numeric, count(*)::int,
+    (o.location_id::text || '__' || max(o.created_at)::text), null::text, null::text, null::uuid,
+    ${openingBlob}
+  from opening_stock_items o join stock_locations l on l.id = o.location_id
+    left join products p on p.id = o.product_id
+  group by o.location_id, o.opening_date
+  having count(distinct o.created_at) = 1
+
+  union all
+  -- transfers (party = from → to route; spans two godowns so no single location)
+  select
+    'transfer'::text, t.transfer_date::timestamptz, t.transfer_date::date,
+    t.transfer_number, (fl.name || ' → ' || tl.name), null::uuid, null::text,
+    (select coalesce(sum(ti.qty_units * coalesce(sl.rate, 0)), 0) from stock_transfer_items ti
+       join stock_lots sl on sl.id = ti.from_batch_id where ti.transfer_id = t.id)::numeric,
+    (select count(*) from stock_transfer_items ti where ti.transfer_id = t.id)::int,
+    t.id::text, null::text, null::text, null::uuid,
+    ${blob(`(t.transfer_number || ' ' || fl.name || ' ' || tl.name || ' ' ||
+      coalesce((select string_agg(distinct p.product_name, ' ') from stock_transfer_items ti
+        left join products p on p.id = ti.product_id where ti.transfer_id = t.id), ''))`)}
+  from stock_transfers t join stock_locations fl on fl.id = t.from_location_id
+    join stock_locations tl on tl.id = t.to_location_id
+
+  union all
+  -- adjustments (no party, no monetary value)
+  select
+    'adjustment'::text, a.adjustment_date::timestamptz, a.adjustment_date::date,
+    a.adjustment_number, null::text, a.location_id, l.name,
+    null::numeric, (select count(*) from stock_adjustment_items ai where ai.adjustment_id = a.id)::int,
+    a.id::text, null::text, null::text, null::uuid,
+    ${blob(`(a.adjustment_number || ' ' || coalesce(a.reason, '') || ' ' ||
+      coalesce((select string_agg(distinct p.product_name, ' ') from stock_adjustment_items ai
+        left join products p on p.id = ai.product_id where ai.adjustment_id = a.id), ''))`)}
+  from stock_adjustments a join stock_locations l on l.id = a.location_id
+
+  union all
+  -- invoice stock events: one row per (generated invoice, return-vs-not); sale /
+  -- reversal (cancelled) / return — mirrors listInvoiceStockActivity's grouping.
+  select
+    (case when (m.kind = 'return') then 'return' when i.doc_status = 'cancelled' then 'reversal' else 'sale' end)::text,
+    max(m.moved_at)::timestamptz, max(m.moved_at)::date,
+    i.invoice_number, c.legal_name, i.location_id, l.name,
+    (case when (m.kind = 'return') or i.doc_status = 'cancelled' then null else i.invoice_net_value end)::numeric,
+    count(distinct m.product_id)::int,
+    i.id::text, null::text, null::text, i.customer_id,
+    ${blob(`(i.invoice_number || ' ' || coalesce(c.legal_name, '') || ' ' ||
+      coalesce((select string_agg(distinct p.product_name, ' ') from invoice_items ii
+        left join products p on p.id = ii.product_id where ii.invoice_id = i.id), ''))`)}
+  from stock_movements m
+  join invoices i on i.id = m.ref_id and m.ref_type = 'invoice' and i.invoice_source = 'generated'
+  join stock_locations l on l.id = m.location_id
+  left join customers c on c.id = i.customer_id
+  where m.kind in ('sale', 'sale_reversal', 'return')
+  group by i.id, i.invoice_number, c.legal_name, i.location_id, l.name, i.doc_status,
+    i.invoice_net_value, i.customer_id, (m.kind = 'return')
+`;
+}
+
+export interface StockActivityFilter {
+  search?: string | null;
+  type?: string | null;
+  customerId?: string | null;
+  sort?: string | null;
+  dir?: string | null;
+  page?: number | null;
+  pageSize?: number | null;
+}
+
+export async function listStockActivity(sql: SqlClient, f: StockActivityFilter) {
+  const params: unknown[] = [];
+  const conds: string[] = [];
+
+  // Free-text search over the per-row blob (party ‖ doc ‖ product names).
+  const search = buildSearchConds(normalizedCol("u.search_blob"), f.search, params.length);
+  conds.push(...search.conds);
+  params.push(...search.params);
+
+  // Exact type filter (one of the seven kinds).
+  const type = (f.type ?? "").trim();
+  if (STOCK_ACTIVITY_KINDS.has(type)) {
+    params.push(type);
+    conds.push(`u.kind = $${params.length}`);
+  }
+
+  // Party filter = a customer; only invoice rows carry customer_id, so picking a
+  // customer narrows to their sale/return/reversal rows (others drop out).
+  const customerId = (f.customerId ?? "").trim();
+  if (customerId) {
+    params.push(customerId);
+    conds.push(`u.customer_id = $${params.length}::uuid`);
+  }
+
+  const whereSql = conds.length ? `where ${conds.join(" and ")}` : "";
+  const sort = resolveSort(f.sort, f.dir, STOCK_ACTIVITY_SORTS, "date");
+  const { limit, offset, page, pageSize } = resolvePage(f.page, f.pageSize);
+  // The search blob is only needed when there is a search predicate — build the
+  // union without it otherwise, so a plain page load skips the product string_aggs.
+  const union = stockActivityUnion(search.conds.length > 0);
+
+  const [countResult, rowsResult] = await Promise.all([
+    sql.query(
+      `/* stock_activity_count */ select count(*)::int as total from (${union}) u ${whereSql}`,
+      params,
+    ),
+    sql.query(
+      `/* stock_activity */
+       select u.kind, u.the_date, u.doc_number, u.party, u.location_id, u.location_name,
+              u.value, u.line_count, u.ref_id, u.group_kind, u.group_key, u.customer_id
+       from (${union}) u
+       ${whereSql}
+       order by ${sort.expr} ${sort.dir} nulls last, u.doc_number desc
+       limit $${params.length + 1} offset $${params.length + 2}`,
+      [...params, limit, offset],
+    ),
+  ]);
+
+  const [countRow] = countResult as Array<Record<string, unknown>>;
+  const rows = (rowsResult as Array<Record<string, unknown>>).map((r): StockActivityRow => ({
+    kind: str(r.kind) as StockActivityRow["kind"],
+    docNumber: str(r.doc_number),
+    date: ymd(r.the_date),
+    party: r.party == null ? null : str(r.party),
+    locationName: r.location_name == null ? null : str(r.location_name),
+    value: r.value == null ? null : num(r.value),
+    lineCount: num(r.line_count),
+    refId: r.ref_id == null ? null : str(r.ref_id),
+    groupKind: r.group_kind == null ? null : (str(r.group_kind) as "grn-group" | "opening-group"),
+    groupKey: r.group_key == null ? null : str(r.group_key),
+    locationId: r.location_id == null ? null : str(r.location_id),
+    customerId: r.customer_id == null ? null : str(r.customer_id),
+  }));
+
+  return { rows, total: num(countRow?.total), page, pageSize };
 }
 
 /** The per-lot stock breakdown of one invoice's sale (or reversal) — the drawer

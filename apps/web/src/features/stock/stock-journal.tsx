@@ -26,10 +26,12 @@ import {
   fetchNearExpiry, fetchOpenings, fetchTransfers, packLabel, setReorder,
   type AdjustmentDoc, type BalanceRow, type BalancesSummary, type GrnDoc, type InvoiceActivityRow, type NearExpiryRow, type OpeningDoc, type TransferDoc,
 } from "./stock-api";
+import { ACT_META, activityRef, type ActivityKind, type ActivityRef } from "./activity-shared";
+import { StockActivityView } from "./stock-activity-view";
 import { StockDocDetailDialog, type DocRef } from "./stock-doc-detail";
 import { StockLookupDialog } from "./stock-lookup-dialog";
 import { GodownBreakdownDialog, LowStockDialog, type GodownMetric } from "./stock-godown-dialog";
-import { ActivitySkeleton, SkRows } from "./stock-skeletons";
+import { SkRows } from "./stock-skeletons";
 import { InvoiceStockDetailDialog, type InvoiceStockRef } from "./stock-invoice-detail";
 
 type Role = "SUPER_ADMIN" | "MANAGER" | "ACCOUNTANT";
@@ -172,7 +174,7 @@ function ExpiringList({ rows, loading, limit }: Readonly<{ rows: NearExpiryRow[]
 // identical); `detail`/`locationName`/`amount` are the same data split out for the Design-A
 // home table's columns. secondary === [detail, locationName, amount].filter(Boolean).join(" · ").
 interface ActivityItem {
-  id: string; kind: "grn" | "transfer" | "adjustment" | "opening" | "sale" | "reversal" | "return"; refId: string;
+  id: string; kind: ActivityKind; refId: string;
   docNumber: string; date: string; primary: string; secondary: string; detail: string; locationName: string; amount?: string;
   // Extra fields that let same-invoice stock-ins / same-date opening entries collapse into one row.
   value?: number; lineCount?: number; reference?: string | null; locationId?: string;
@@ -194,18 +196,6 @@ const day = (d: string) => d.slice(0, 10);
  *  member), keeping each row's feed position consistent with the date it shows. */
 export function byNewest(x: ActivityItem, y: ActivityItem): number {
   return day(y.date).localeCompare(day(x.date)) || y.docNumber.localeCompare(x.docNumber);
-}
-/** The detail a row opens: a single stock doc / invoice event, or a collapsed group of them. */
-export type ActivityRef =
-  | { kind: ActivityItem["kind"]; id: string }
-  | { kind: "grn-group"; invoiceNo: string; locationId: string }
-  | { kind: "opening-group"; date: string; locationId: string };
-
-/** The detail ref for a row — a grouped row opens the combined view, a plain row its own doc. */
-function activityRef(it: ActivityItem): ActivityRef {
-  if (it.groupKind === "grn-group") return { kind: "grn-group", invoiceNo: it.groupKey ?? "", locationId: it.locationId ?? "" };
-  if (it.groupKind === "opening-group") return { kind: "opening-group", date: it.groupKey ?? "", locationId: it.locationId ?? "" };
-  return { kind: it.kind, id: it.refId };
 }
 
 /** Collapse same-invoice stock-ins and same-date opening entries (≥2 members) into one row —
@@ -251,15 +241,6 @@ export function groupActivity(items: ActivityItem[]): ActivityItem[] {
     };
   });
 }
-const ACT_META: Record<ActivityItem["kind"], { label: string; cls: string }> = {
-  grn: { label: "Stock-in", cls: "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400" },
-  transfer: { label: "Transfer", cls: "bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400" },
-  adjustment: { label: "Adjust", cls: "bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400" },
-  opening: { label: "Opening", cls: "bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-400" },
-  sale: { label: "Sale", cls: "bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-400" },
-  reversal: { label: "Reversal", cls: "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400" },
-  return: { label: "Return", cls: "bg-teal-100 text-teal-700 dark:bg-teal-900/30 dark:text-teal-400" },
-};
 
 function useActivity(actionConfig: ActionConfig, locationId: string, size: number, enabled: boolean) {
   const loc = locationId || undefined;
@@ -295,29 +276,6 @@ function useActivity(actionConfig: ActionConfig, locationId: string, size: numbe
     return grouped;
   }, [g.data, t.data, a.data, o.data, s.data]);
   return { items, loading: g.isLoading || t.isLoading || a.isLoading || o.isLoading || s.isLoading };
-}
-
-function ActivityFeed({ items, loading, onDetail, limit }: Readonly<{ items: ActivityItem[]; loading: boolean; onDetail: (d: ActivityRef) => void; limit?: number }>) {
-  if (loading) return <ActivitySkeleton rows={limit ?? 6} />;
-  if (items.length === 0) return <p className="px-4 py-10 text-center text-sm text-muted-foreground">No stock documents yet. Record a stock-in, transfer or adjustment.</p>;
-  const show = limit ? items.slice(0, limit) : items;
-  return (
-    <div>
-      {show.map((it) => {
-        const m = ACT_META[it.kind];
-        return (
-          <button key={it.id} type="button" onClick={() => onDetail(activityRef(it))} className="flex w-full items-center gap-3 border-b border-border px-4 py-2.5 text-left last:border-0 hover:bg-accent/50">
-            <span className={`inline-block w-[70px] shrink-0 rounded-full px-2 py-0.5 text-center text-[10px] font-bold ${m.cls}`}>{m.label}</span>
-            <div className="min-w-0 flex-1">
-              <div className="truncate font-medium text-foreground">{it.primary} <span className="font-mono text-xs text-muted-foreground">{it.docNumber}</span></div>
-              <div className="truncate text-xs text-muted-foreground">{it.secondary}</div>
-            </div>
-            <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">{formatDate(it.date)}</span>
-          </button>
-        );
-      })}
-    </div>
-  );
 }
 
 // ── Recent-activity table (home card, Design A: dense; value in its own column) ──
@@ -635,21 +593,24 @@ function StockActionsMenu({ onPick }: Readonly<{ onPick: (t: string) => void }>)
 }
 
 /** Page-header controls: Stock lookup · godown filter · Record stock-in · ⋮. */
-function StockHeaderActions({ loading, locations, locationId, canWrite, onGodown, onLookup, onEntry }: Readonly<{
-  loading: boolean; locations: readonly { id: string; name: string }[]; locationId: string; canWrite: boolean;
+function StockHeaderActions({ loading, locations, locationId, canWrite, showGodown, onGodown, onLookup, onEntry }: Readonly<{
+  loading: boolean; locations: readonly { id: string; name: string }[]; locationId: string; canWrite: boolean; showGodown: boolean;
   onGodown: (v: string) => void; onLookup: () => void; onEntry: (t: string) => void;
 }>) {
   const items = loading ? [{ id: "", name: "Loading…" }] : [{ id: "", name: "All godowns" }, ...locations.map((l) => ({ id: l.id, name: l.name }))];
   return (
     <div className="flex items-center gap-2">
       <Button variant="outline" onClick={onLookup} disabled={loading}>Stock lookup</Button>
-      <div className="w-[180px]">
-        <SearchSelect
-          items={items} valueKey={locationId} getKey={(x) => x.id} getLabel={(x) => x.name}
-          onSelect={onGodown} disabled={loading}
-          placeholder="All godowns" searchPlaceholder="Search godown…" emptyText="No godowns found" contentClassName="w-[220px] p-0"
-        />
-      </div>
+      {/* The Activity view has its own customer/type filters, not a godown one. */}
+      {showGodown && (
+        <div className="w-[180px]">
+          <SearchSelect
+            items={items} valueKey={locationId} getKey={(x) => x.id} getLabel={(x) => x.name}
+            onSelect={onGodown} disabled={loading}
+            placeholder="All godowns" searchPlaceholder="Search godown…" emptyText="No godowns found" contentClassName="w-[220px] p-0"
+          />
+        </div>
+      )}
       {canWrite && <Button onClick={() => onEntry("in")}>Record stock-in</Button>}
       {canWrite && <StockActionsMenu onPick={onEntry} />}
     </div>
@@ -737,7 +698,9 @@ function StockJournalInner({ role, actionConfig }: { readonly role: Role; readon
   const nearQ = useQuery({ queryKey: ["stock-near-expiry", locationId], queryFn: () => fetchNearExpiry(actionConfig, { locationId: loc }), enabled: view === "home" || view === "near-expiry" });
   const homeBalQ = useQuery({ queryKey: ["stock-balances", "home", locationId], queryFn: () => fetchBalances(actionConfig, { locationId: loc, page: 1, pageSize: 6 }), enabled: view === "home" });
   const balQ = useQuery({ queryKey: ["stock-balances", locationId, appliedQ, lowOnly, page], queryFn: () => fetchBalances(actionConfig, { locationId: loc, search: appliedQ || undefined, lowOnly, page, pageSize: PAGE }), enabled: view === "balances" });
-  const activity = useActivity(actionConfig, locationId, view === "home" ? 8 : 40, view === "home" || view === "activity");
+  // The home "Recent activity" card still uses the client merge (8 rows); the full
+  // Activity view now fetches server-side (StockActivityView), so only enable here for home.
+  const activity = useActivity(actionConfig, locationId, 8, view === "home");
 
   const refreshAll = () => {
     for (const k of ["stock-balances", "stock-summary", "stock-locations", "stock-grns", "stock-transfers", "stock-adjustments", "stock-near-expiry"]) qc.invalidateQueries({ queryKey: [k] });
@@ -764,6 +727,7 @@ function StockJournalInner({ role, actionConfig }: { readonly role: Role; readon
         action={showActions ? (
           <StockHeaderActions
             loading={locQ.isLoading} locations={locations} locationId={locationId} canWrite={canWrite}
+            showGodown={view !== "activity"}
             onGodown={changeGodown} onLookup={() => setLookupOpen(true)} onEntry={goEntry}
           />
         ) : undefined}
@@ -821,11 +785,7 @@ function StockJournalInner({ role, actionConfig }: { readonly role: Role; readon
             </div>
           )}
 
-          {view === "activity" && (
-            <div className="overflow-hidden rounded-xl border border-border bg-card">
-              <ActivityFeed items={activity.items} loading={activity.loading || switching} onDetail={onActivityDetail} />
-            </div>
-          )}
+          {view === "activity" && <StockActivityView actionConfig={actionConfig} onDetail={onActivityDetail} />}
 
           {view === "near-expiry" && (
             <div className="overflow-hidden rounded-xl border border-border bg-card">

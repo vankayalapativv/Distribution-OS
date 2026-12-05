@@ -25,6 +25,7 @@ import {
   listBalances,
   listGrns,
   listInvoiceStockActivity,
+  listStockActivity,
   listMovements,
   listOpenings,
   listSkus,
@@ -235,6 +236,23 @@ export const stockRoutes = new Hono<ApiEnv>()
     requireRole(c, [...OFFICE]);
     const rows = await listInvoiceStockActivity(getSqlClient(c), { locationId: c.req.query("locationId") ?? null, limit: numOrNull(c.req.query("limit")) });
     return c.json(success(c, { rows }));
+  })
+
+  // ── Unified activity feed (server paginated): one row per document across all
+  // five sources, with free-text search (party/doc/SKU), a 7-kind type filter,
+  // and a customer/party filter. Split stock-ins + same-date openings collapse. ──
+  .get("/activity", async (c) => {
+    requireRole(c, [...OFFICE]);
+    const result = await listStockActivity(getSqlClient(c), {
+      search: strOrNull(c.req.query("search")),
+      type: strOrNull(c.req.query("type")),
+      customerId: strOrNull(c.req.query("customerId")),
+      sort: strOrNull(c.req.query("sort")),
+      dir: strOrNull(c.req.query("dir")),
+      page: numOrNull(c.req.query("page")),
+      pageSize: numOrNull(c.req.query("pageSize")),
+    });
+    return c.json(success(c, result));
   })
 
   // ── Per-lot breakdown of one invoice's sale/reversal/return (activity drawer) ──

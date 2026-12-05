@@ -26,6 +26,7 @@ vi.mock("../services/stock", () => ({
   listAvailableLots: vi.fn().mockResolvedValue([{ id: "lot-1", batchNumber: "B1", expiryDate: "2027-01-10", qtyUnits: 50, daysToExpiry: 60 }]),
   listAvailableStock: vi.fn().mockResolvedValue({ godowns: [{ id: "l1", name: "Main" }], products: [{ productId: "p1", productName: "Oil", brand: "Fuchs", segment: "Car", unit: "litres", totalUnits: 5, packs: [{ packSizeLitres: 5, totalUnits: 5, byGodown: [{ locationId: "l1", qtyUnits: 5 }] }] }] }),
   listInvoiceStockActivity: vi.fn().mockResolvedValue([{ invoiceId: "inv-1", kind: "sale", invoiceNumber: "SA/1", units: 25, lineCount: 1, value: 17700 }]),
+  listStockActivity: vi.fn().mockResolvedValue({ rows: [{ kind: "sale", docNumber: "SA/1", date: "2026-06-01", party: "Acme", locationName: "Main", value: 100, lineCount: 1, refId: "inv-1", groupKind: null, groupKey: null, locationId: "l1", customerId: "c1" }], total: 1, page: 1, pageSize: 8 }),
   listBalances: vi.fn().mockResolvedValue({ rows: [] }),
   listGrns: vi.fn().mockResolvedValue({ rows: [] }),
   listMovements: vi.fn().mockResolvedValue({ rows: [] }),
@@ -72,6 +73,16 @@ describe("stock routes — reads", () => {
     expect((await get("/grn/by-invoice?invoiceNo=x")).status).toBe(422);
     expect((await get("/opening/by-date?locationId=l1")).status).toBe(422);
     expect((await get("/opening/by-date?date=2026-06-01")).status).toBe(422);
+  });
+  it("activity — SUPER_ADMIN gets the paged feed (filters pass through); stock-section roles 403", async () => {
+    const res = await get("/activity?search=fuchs&type=sale&customerId=c1&sort=value&dir=asc&page=1&pageSize=8");
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.data.total).toBe(1);
+    expect(body.data.rows[0].docNumber).toBe("SA/1");
+    // Stock is section-guarded (section:stock, default off for MANAGER/ACCOUNTANT) — same as /available.
+    expect((await get("/activity", "accountant")).status).toBe(403);
+    expect((await get("/activity", "logistics")).status).toBe(403);
   });
   it("available — SE + SUPER_ADMIN read it, LOGISTICS 403, shape is product→pack→godown", async () => {
     expect((await get("/available", "superAdmin")).status).toBe(200);

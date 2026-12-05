@@ -1,4 +1,5 @@
 import { Text, View } from "react-native";
+import { segmentColor } from "../../lib/segment-colors";
 import { barColor, pctOf } from "./performance-card-format";
 
 /** A headline stat (e.g. oil total). */
@@ -62,6 +63,11 @@ export function SegmentRow({
   else value = `${actual} L`;
   return (
     <View className="flex-row items-center gap-3">
+      {/* Fixed per-segment swatch (shared with the SA "Sales by segment" card),
+          dimmed on a zero row. */}
+      <View
+        style={{ width: 9, height: 9, borderRadius: 3, backgroundColor: segmentColor(name), opacity: isZero ? 0.35 : 1 }}
+      />
       <Text
         className={`w-[74px] text-[13px] ${
           isZero ? "text-muted-foreground" : "font-semibold text-card-foreground"

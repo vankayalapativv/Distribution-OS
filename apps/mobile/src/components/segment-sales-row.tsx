@@ -1,18 +1,12 @@
 import { Pressable, Text, View } from "react-native";
 import { SEGMENTS, type RankedSegmentRow } from "../lib/segment-sales";
+import { SEGMENT_COLOR, segmentColor } from "../lib/segment-colors";
 
 const RANK_BG: Record<number, string> = { 1: "bg-amber-100", 2: "bg-slate-100", 3: "bg-orange-100" };
 const RANK_FG: Record<number, string> = { 1: "text-amber-700", 2: "text-slate-600", 3: "text-orange-700" };
 
-/** Fixed per-segment colours (shared by the stacked bar + the breakdown dots). */
-export const SEGMENT_COLOR: Record<string, string> = {
-  Car: "#2563eb",
-  "2W": "#0d9488",
-  "3W": "#7c3aed",
-  Commercial: "#d97706",
-  Agri: "#16a34a",
-  "Gear Oil": "#e11d48",
-};
+/** Re-exported for existing importers; the colours live in `lib/segment-colors`. */
+export { SEGMENT_COLOR };
 
 const litresLabel = (n: number): string => `${Number.isInteger(n) ? n : n.toFixed(1)} L`;
 
@@ -58,7 +52,7 @@ export function SegmentRow({
         {SEGMENTS.map((seg) => {
           const pct = row.total > 0 ? ((row.bySegment[seg] || 0) / row.total) * 100 : 0;
           return pct > 0 ? (
-            <View key={seg} style={{ width: `${pct}%`, backgroundColor: SEGMENT_COLOR[seg] }} />
+            <View key={seg} style={{ width: `${pct}%`, backgroundColor: segmentColor(seg) }} />
           ) : null;
         })}
       </View>
@@ -69,10 +63,10 @@ export function SegmentRow({
             const pct = row.total > 0 ? (litres / row.total) * 100 : 0;
             return (
               <View key={seg} className="flex-row items-center gap-2.5">
-                <View style={{ width: 9, height: 9, borderRadius: 3, backgroundColor: SEGMENT_COLOR[seg] }} />
+                <View style={{ width: 9, height: 9, borderRadius: 3, backgroundColor: segmentColor(seg) }} />
                 <Text className="w-20 text-xs text-card-foreground">{seg}</Text>
                 <View className="h-1.5 flex-1 overflow-hidden rounded-full bg-secondary">
-                  <View style={{ width: `${pct}%`, height: "100%", backgroundColor: SEGMENT_COLOR[seg] }} />
+                  <View style={{ width: `${pct}%`, height: "100%", backgroundColor: segmentColor(seg) }} />
                 </View>
                 <Text className="w-14 text-right text-[11px] font-semibold text-card-foreground">
                   {litresLabel(litres)}

@@ -61,7 +61,7 @@ const CONTENT_BUILDERS: Record<MetricKey, (a: AgentRow) => AgentRowContent> = {
   ordered: (a) => ({
     secondary: `${a.orders ?? 0} order${(a.orders ?? 0) === 1 ? "" : "s"} · ${a.customers ?? 0} customers`,
     value: litresLabel(a.litres ?? 0),
-    sub: "incl. cancelled",
+    sub: "net of cancellations & returns",
   }),
   litres: (a) => ({
     secondary: `${a.orders ?? 0} deliver${(a.orders ?? 0) === 1 ? "y" : "ies"} · ${a.customers ?? 0} customers`,

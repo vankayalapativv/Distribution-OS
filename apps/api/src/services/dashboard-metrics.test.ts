@@ -99,6 +99,26 @@ describe("super-admin parity in the drill-downs", () => {
     expect(sa.litres).toBe(se.litres); // identical treatment, not dropped/halved
   });
 
+  it("ordered: keeps an SE whose oil fully netted to 0 (orders>0), drops a zero-oil SE", async () => {
+    const rows = (await getMetricAgents(
+      makeSql({
+        agents_ordered: [
+          { agentId: "se-1", agentName: "Asha", isSuperAdmin: false, litres: "40", orders: "2", customers: "2" },
+          // fully-returned: has an oil order but nets 0 L — must still appear so the
+          // per-exec order count reconciles with the headline card.
+          { agentId: "se-2", agentName: "Bravo", isSuperAdmin: false, litres: "0", orders: "1", customers: "1" },
+          // bearing-only / no oil order — correctly excluded from this oils view.
+          { agentId: "se-3", agentName: "Chandra", isSuperAdmin: false, litres: "0", orders: "0", customers: "1" },
+        ],
+      }),
+      CTX,
+      "ordered" as never,
+      RANGE,
+    )) as AgentRow[];
+    expect(rows.map((r) => r.agentId)).toEqual(["se-1", "se-2"]);
+    expect(rows.find((r) => r.agentId === "se-2")!.litres).toBe(0);
+  });
+
   it("sold oils (litres): a SA delivered row is reduced/kept identically and flagged", async () => {
     const rows = (await getMetricAgents(
       makeSql({
@@ -171,4 +191,59 @@ describe("getMetricAgentCustomers — every metric branch", () => {
       expect(out).toBeDefined();
     });
   }
+});
+
+// The tag-keyed mock returns canned rows, so these guard the SQL *text* of the
+// ordered-oil queries instead: a future edit that re-admits cancelled orders,
+// drops the returns subtraction, un-clamps the net litres, or counts non-oil
+// orders would fail here (the earlier regression had zero automated coverage).
+describe("ordered-oil queries keep their cancel/return/clamp guards", () => {
+  // Whitespace-collapsed query text, so these assert the SEMANTIC guards
+  // (cancel filter, returns subtraction, clamp, oil-order count) and survive a
+  // harmless reformat of the SQL instead of pinning its exact spacing.
+  const guardsFor = (sql: { calls: { tag: string; text: string }[] }, tag: string) =>
+    sql.calls.find((c) => c.tag === tag)!.text.replace(/\s+/g, " ");
+
+  const CANCEL = /order_status <> 'cancelled'/;
+  const RETURNS = /ret\.rlitres/; // the per-line returns subtraction uses this alias
+  const CLAMP = /greatest\(/; // net litres floored at 0
+  const OIL_ORDER_COUNT = /count\(distinct o\.id\) filter \(where oi\.product_id is not null\)/;
+
+  it("metrics_ordered (headline card) excludes cancelled, nets returns, clamps, counts oil orders only", async () => {
+    const sql = makeSql({ metrics_ordered: [{ litres: "100", orders: "4" }] });
+    await getDashboardMetrics(sql, CTX, RANGE);
+    const t = guardsFor(sql, "metrics_ordered");
+    expect(t).toMatch(CANCEL);
+    expect(t).toMatch(RETURNS);
+    expect(t).toMatch(CLAMP);
+    expect(t).toMatch(OIL_ORDER_COUNT);
+  });
+
+  it("metrics_oils_by_brand clamps net litres so the breakdown reconciles with the card", async () => {
+    const sql = makeSql({ metrics_oils_by_brand: [] });
+    await getDashboardMetrics(sql, CTX, RANGE);
+    const t = guardsFor(sql, "metrics_oils_by_brand");
+    expect(t).toMatch(CANCEL);
+    expect(t).toMatch(RETURNS);
+    expect(t).toMatch(CLAMP);
+  });
+
+  it("agents_ordered (per-exec column) excludes cancelled, nets returns, clamps, counts oil orders only", async () => {
+    const sql = makeSql({ agents_ordered: [] });
+    await getMetricAgents(sql, CTX, "ordered" as never, RANGE);
+    const t = guardsFor(sql, "agents_ordered");
+    expect(t).toMatch(CANCEL);
+    expect(t).toMatch(RETURNS);
+    expect(t).toMatch(CLAMP);
+    expect(t).toMatch(OIL_ORDER_COUNT);
+  });
+
+  it("agent_customer_ordered (drill-down) excludes cancelled, nets returns, clamps", async () => {
+    const sql = makeSql({ agent_customer_ordered: [] });
+    await getMetricAgentCustomers(sql, CTX, "ordered" as never, "se-1", RANGE);
+    const t = guardsFor(sql, "agent_customer_ordered");
+    expect(t).toMatch(CANCEL);
+    expect(t).toMatch(RETURNS);
+    expect(t).toMatch(CLAMP);
+  });
 });

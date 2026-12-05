@@ -41,7 +41,7 @@ export function buildMetricCards(metrics: DashboardMetrics): MetricCard[] {
       key: "ordered",
       label: "Total Ordered Oils",
       value: (<>{fmtL(metrics.orderedOils.litres)}<span className="text-base font-semibold"> L</span></>),
-      subline: `${metrics.orderedOils.orders} order${metrics.orderedOils.orders === 1 ? "" : "s"} · incl. cancelled`,
+      subline: `${metrics.orderedOils.orders} order${metrics.orderedOils.orders === 1 ? "" : "s"} · net of cancellations & returns`,
     },
     {
       key: "litres",

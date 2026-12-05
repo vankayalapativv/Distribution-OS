@@ -28,7 +28,7 @@ describe("buildMetricCards", () => {
   it("uses plural sublines for many, and a live-executive dataset", () => {
     const cards = buildMetricCards(metrics({ activeExecutives: { live: 2, total: 6 } }));
     expect(subline(cards, "productivity")).toBe("10 visits · 5 productive");
-    expect(subline(cards, "ordered")).toBe("4 orders · incl. cancelled");
+    expect(subline(cards, "ordered")).toBe("4 orders · net of cancellations & returns");
     expect(subline(cards, "litres")).toBe("3 deliveries · net of returns");
   });
 
@@ -42,7 +42,7 @@ describe("buildMetricCards", () => {
       }),
     );
     expect(subline(cards, "productivity")).toBe("1 visit · 5 productive");
-    expect(subline(cards, "ordered")).toBe("1 order · incl. cancelled");
+    expect(subline(cards, "ordered")).toBe("1 order · net of cancellations & returns");
     expect(subline(cards, "litres")).toBe("1 delivery · net of returns");
   });
 });

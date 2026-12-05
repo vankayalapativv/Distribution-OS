@@ -124,20 +124,25 @@ export async function getDashboardMetrics(
         where ur.user_id = v.executive_id and r.code = 'SALES_EXECUTIVE'
       )
   `,
-      // GROSS ordered oils = every oil order line's ORIGINAL litres (raw demand),
-  // INCLUDING cancelled orders and BEFORE subtracting returns — deliberately
-  // different from `salesLitres` (Sold Oil) above, which is net of returns and
-  // excludes cancelled. `+ cancelled_units` adds back the short-closed remainder
-  // (short-close shrinks quantity_units to the invoiced amount) so this stays the
-  // ORIGINAL ordered demand, unaffected by short-closing.
+      // LIVE ordered oils = each oil line's STILL-ordered litres, NET of returns,
+  // EXCLUDING cancelled orders and the short-closed (un-invoiced) remainder.
+  // `quantity_units` is already the live quantity (short-close shrinks it to the
+  // invoiced amount and banks the cancelled remainder in cancelled_units, which we
+  // no longer add back). Mirrors metrics_oils_by_brand / the per-segment tables so
+  // this card reconciles with the breakdown below it.
       sql`
     /* metrics_ordered */
     select
-      coalesce(sum((oi.quantity_units + coalesce(oi.cancelled_units, 0)) * oi.pack_size_litres) filter (where oi.product_id is not null), 0)::numeric as "litres",
-      count(distinct o.id)::int as "orders"
+      coalesce(sum(greatest((oi.quantity_units * oi.pack_size_litres) - coalesce(ret.rlitres, 0), 0)) filter (where oi.product_id is not null), 0)::numeric as "litres",
+      (count(distinct o.id) filter (where oi.product_id is not null))::int as "orders"
     from orders o
     left join order_items oi on oi.order_id = o.id
+    left join (
+      select order_item_id, sum(litres) as rlitres
+      from sales_return_items where kind = 'oil' group by order_item_id
+    ) ret on ret.order_item_id = oi.id
     where o.order_date between ${range.from}::date and ${range.to}::date
+      and o.order_status <> 'cancelled'
   `,
       // SOLD OIL = DELIVERED oil litres, NET of oil returns ("what stayed with the
   // customer"). "Delivered" = a non-rejected invoice that is on a delivery-run
@@ -167,7 +172,7 @@ export async function getDashboardMetrics(
     /* metrics_oils_by_brand */
     select
       coalesce(nullif(btrim(p.brand), ''), 'Unbranded') as "brand",
-      coalesce(sum((oi.quantity_units * oi.pack_size_litres) - coalesce(ret.rlitres, 0)), 0)::numeric as "litres",
+      coalesce(sum(greatest((oi.quantity_units * oi.pack_size_litres) - coalesce(ret.rlitres, 0), 0)), 0)::numeric as "litres",
       count(distinct o.id)::int as "orders"
     from order_items oi
     join orders o on o.id = oi.order_id
@@ -180,7 +185,7 @@ export async function getDashboardMetrics(
       and o.order_status <> 'cancelled'
       and o.order_date between ${range.from}::date and ${range.to}::date
     group by coalesce(nullif(btrim(p.brand), ''), 'Unbranded')
-    having coalesce(sum((oi.quantity_units * oi.pack_size_litres) - coalesce(ret.rlitres, 0)), 0) > 0
+    having coalesce(sum(greatest((oi.quantity_units * oi.pack_size_litres) - coalesce(ret.rlitres, 0), 0)), 0) > 0
     order by "litres" desc
   `,
       sql`
@@ -344,9 +349,13 @@ export async function getMetricAgents(
   }
 
   if (metric === "ordered") {
-    // GROSS ordered oils per executive — all order statuses, before returns,
-    // ORIGINAL quantity (+ cancelled_units adds back the short-closed remainder),
-    // matching metrics_ordered so the drill-down sums to the card.
+    // LIVE ordered oils per executive — still-ordered litres NET of returns,
+    // excluding cancelled orders and the short-closed remainder. Reconciles with
+    // metrics_ordered for ATTRIBUTED orders only: this `join users` drops any order
+    // with a null sales_executive_id (legacy/unattributed), which the headline
+    // still counts — so the per-exec column equals the card exactly when every
+    // in-range order is attributed, and trails it by the unattributed litres
+    // otherwise.
     const rows = await sql`
       /* agents_ordered */
       select
@@ -354,13 +363,18 @@ export async function getMetricAgents(
         u.name as "agentName",
         exists (select 1 from user_roles ur join roles r on r.id = ur.role_id
                 where ur.user_id = u.id and r.code = 'SUPER_ADMIN') as "isSuperAdmin",
-        coalesce(sum((oi.quantity_units + coalesce(oi.cancelled_units, 0)) * oi.pack_size_litres) filter (where oi.product_id is not null), 0)::numeric as "litres",
-        count(distinct o.id)::int as "orders",
+        coalesce(sum(greatest((oi.quantity_units * oi.pack_size_litres) - coalesce(ret.rlitres, 0), 0)) filter (where oi.product_id is not null), 0)::numeric as "litres",
+        (count(distinct o.id) filter (where oi.product_id is not null))::int as "orders",
         count(distinct o.customer_id)::int as "customers"
       from orders o
       join users u on u.id = o.sales_executive_id
       left join order_items oi on oi.order_id = o.id
+      left join (
+        select order_item_id, sum(litres) as rlitres
+        from sales_return_items where kind = 'oil' group by order_item_id
+      ) ret on ret.order_item_id = oi.id
       where o.order_date between ${range.from}::date and ${range.to}::date
+        and o.order_status <> 'cancelled'
       group by u.id, u.name
       order by "litres" desc
     `;
@@ -373,7 +387,13 @@ export async function getMetricAgents(
         orders: num(r.orders),
         customers: num(r.customers),
       }))
-      .filter((r) => r.litres > 0);
+      // Keep every SE with at least one oil order (`orders` is the oil-order
+      // count), INCLUDING one whose whole-period oil netted 0 after returns — so
+      // the sum of these per-exec order counts reconciles with the headline card's
+      // oil-order count. Gating on litres > 0 instead would silently drop a
+      // fully-returned SE that the card still counts. SEs with no oil order
+      // (orders = 0, e.g. bearing-only) stay excluded from this oils view.
+      .filter((r) => r.orders > 0);
   }
 
   if (metric === "litres") {
@@ -523,7 +543,7 @@ export async function getMetricAgentCustomers(
         from (
           select
             o.id, o.order_code as code, o.created_at,
-            coalesce(sum((oi.quantity_units * oi.pack_size_litres) - coalesce(ret.rlitres, 0))
+            coalesce(sum(greatest((oi.quantity_units * oi.pack_size_litres) - coalesce(ret.rlitres, 0), 0))
               filter (where oi.product_id is not null), 0)::numeric as litres
           from orders o
           left join order_items oi on oi.order_id = o.id
@@ -579,7 +599,9 @@ export async function getMetricAgentCustomers(
   }
 
   if (metric === "ordered") {
-    // GROSS ordered oils per order (all statuses, before returns), newest first.
+    // LIVE ordered oils per order — still-ordered litres NET of returns, EXCLUDING
+    // cancelled orders, newest first. Sums to the executive's 'Ordered' column
+    // (agents_ordered) so the drill-down reconciles with the row above it.
     const rows = await sql`
       /* agent_customer_ordered */
       select
@@ -589,13 +611,18 @@ export async function getMetricAgentCustomers(
         o.order_date as "date",
         o.created_at as "createdAt",
         o.order_status as "orderStatus",
-        coalesce(sum(oi.quantity_units * oi.pack_size_litres) filter (where oi.product_id is not null), 0)::numeric as "litres",
+        coalesce(sum(greatest((oi.quantity_units * oi.pack_size_litres) - coalesce(ret.rlitres, 0), 0)) filter (where oi.product_id is not null), 0)::numeric as "litres",
         count(*) filter (where oi.product_id is not null)::int as "oilLines"
       from orders o
       join customers cu on cu.id = o.customer_id
       left join order_items oi on oi.order_id = o.id
+      left join (
+        select order_item_id, sum(litres) as rlitres
+        from sales_return_items where kind = 'oil' group by order_item_id
+      ) ret on ret.order_item_id = oi.id
       where o.sales_executive_id = ${agentId}::uuid
         and o.order_date between ${range.from}::date and ${range.to}::date
+        and o.order_status <> 'cancelled'
       group by cu.id, cu.legal_name, o.id, o.order_code, o.order_date, o.created_at, o.order_status
       order by o.created_at desc
     `;
@@ -610,7 +637,12 @@ export async function getMetricAgentCustomers(
         litres: num(r.litres),
         oilLines: num(r.oilLines),
       }))
-      .filter((r) => r.litres > 0);
+      // Keep every order that has at least one oil line, INCLUDING one whose oil
+      // was fully returned (net 0 L) — that order is still counted by
+      // agents_ordered's oil-order count, so filtering on oilLines (not litres)
+      // keeps this drill-down's row count reconciled with the per-exec column.
+      // Bearing-only orders (oilLines = 0) stay excluded from this oils view.
+      .filter((r) => r.oilLines > 0);
   }
 
   if (metric === "litres") {

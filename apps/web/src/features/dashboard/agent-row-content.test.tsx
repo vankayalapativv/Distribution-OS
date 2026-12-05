@@ -41,7 +41,7 @@ describe("agentRowContent", () => {
   });
 
   it("ordered / litres show their litres/qty + singular-plural", () => {
-    expect(agentRowContent("ordered", A({ litres: 12, orders: 1 })).sub).toBe("incl. cancelled");
+    expect(agentRowContent("ordered", A({ litres: 12, orders: 1 })).sub).toBe("net of cancellations & returns");
     expect(agentRowContent("ordered", A({ orders: 1 })).secondary).toContain("1 order");
     expect(agentRowContent("litres", A({ orders: 1 })).secondary).toContain("1 delivery");
     expect(agentRowContent("litres", A({ orders: 2 })).secondary).toContain("2 deliveries");

@@ -41,6 +41,43 @@ export function assertValidRange(range: MetricsRange): void {
   }
 }
 
+/**
+ * Raw SQL for one oil line's STILL-ordered litres, NET of oil returns and
+ * floored at 0. `alias` is the `order_items` alias used by the host query
+ * (every ordered-oils query aliases it `oi`); pass a different one if a future
+ * query uses another alias, so the composed SQL never silently references a
+ * non-existent table.
+ *
+ * - `<alias>.quantity_units * <alias>.pack_size_litres` is the live ordered
+ *   litres: short-close already shrinks `quantity_units` to the invoiced amount
+ *   (the un-invoiced remainder is dropped, not counted).
+ * - A correlated subquery subtracts this line's oil returns (bounded to the
+ *   line via `<alias>.id`, so no all-rows return scan), and `greatest(…, 0)`
+ *   keeps a fully-/over-returned line from going negative.
+ */
+function netOilLitresSql(alias: string): string {
+  // `alias` is embedded as a raw SQL identifier (via sql.unsafe downstream), so
+  // it must never carry untrusted input. Enforce the shape of a plain SQL
+  // identifier to fail loud if a caller ever passes anything else.
+  if (!/^[a-z_][a-z0-9_]*$/i.test(alias)) {
+    throw new Error(`netOilLitresSql: invalid SQL alias ${JSON.stringify(alias)}`);
+  }
+  return `greatest((${alias}.quantity_units * ${alias}.pack_size_litres) - coalesce((select sum(sri.litres) from sales_return_items sri where sri.order_item_id = ${alias}.id and sri.kind = 'oil'), 0), 0)`;
+}
+
+/**
+ * Composable fragment of {@link netOilLitresSql} for interpolation into a query.
+ * Single source of truth for every "ordered oils" surface (headline card,
+ * per-brand roll-up, per-executive and per-order/per-customer drill-downs) so
+ * they always reconcile. Embedded via `sql.unsafe` (the project's raw-SQL
+ * composition pattern — see attendance/tracking services) rather than bound
+ * params, since it is pure SQL text; composes through the enterprise-scoped
+ * client (see createScopedSqlClient).
+ */
+function netOilLitres(sql: SqlClient, alias = "oi") {
+  return sql.unsafe(netOilLitresSql(alias));
+}
+
 function num(v: unknown): number {
   if (typeof v === "number") return v;
   if (typeof v === "string") return Number(v);
@@ -133,14 +170,10 @@ export async function getDashboardMetrics(
       sql`
     /* metrics_ordered */
     select
-      coalesce(sum(greatest((oi.quantity_units * oi.pack_size_litres) - coalesce(ret.rlitres, 0), 0)) filter (where oi.product_id is not null), 0)::numeric as "litres",
+      coalesce(sum(${netOilLitres(sql)}) filter (where oi.product_id is not null), 0)::numeric as "litres",
       (count(distinct o.id) filter (where oi.product_id is not null))::int as "orders"
     from orders o
     left join order_items oi on oi.order_id = o.id
-    left join (
-      select order_item_id, sum(litres) as rlitres
-      from sales_return_items where kind = 'oil' group by order_item_id
-    ) ret on ret.order_item_id = oi.id
     where o.order_date between ${range.from}::date and ${range.to}::date
       and o.order_status <> 'cancelled'
   `,
@@ -172,20 +205,16 @@ export async function getDashboardMetrics(
     /* metrics_oils_by_brand */
     select
       coalesce(nullif(btrim(p.brand), ''), 'Unbranded') as "brand",
-      coalesce(sum(greatest((oi.quantity_units * oi.pack_size_litres) - coalesce(ret.rlitres, 0), 0)), 0)::numeric as "litres",
+      coalesce(sum(${netOilLitres(sql)}), 0)::numeric as "litres",
       count(distinct o.id)::int as "orders"
     from order_items oi
     join orders o on o.id = oi.order_id
     join products p on p.id = oi.product_id
-    left join (
-      select order_item_id, sum(litres) as rlitres
-      from sales_return_items where kind = 'oil' group by order_item_id
-    ) ret on ret.order_item_id = oi.id
     where oi.product_id is not null
       and o.order_status <> 'cancelled'
       and o.order_date between ${range.from}::date and ${range.to}::date
     group by coalesce(nullif(btrim(p.brand), ''), 'Unbranded')
-    having coalesce(sum(greatest((oi.quantity_units * oi.pack_size_litres) - coalesce(ret.rlitres, 0), 0)), 0) > 0
+    having coalesce(sum(${netOilLitres(sql)}), 0) > 0
     order by "litres" desc
   `,
       sql`
@@ -363,16 +392,12 @@ export async function getMetricAgents(
         u.name as "agentName",
         exists (select 1 from user_roles ur join roles r on r.id = ur.role_id
                 where ur.user_id = u.id and r.code = 'SUPER_ADMIN') as "isSuperAdmin",
-        coalesce(sum(greatest((oi.quantity_units * oi.pack_size_litres) - coalesce(ret.rlitres, 0), 0)) filter (where oi.product_id is not null), 0)::numeric as "litres",
+        coalesce(sum(${netOilLitres(sql)}) filter (where oi.product_id is not null), 0)::numeric as "litres",
         (count(distinct o.id) filter (where oi.product_id is not null))::int as "orders",
         count(distinct o.customer_id)::int as "customers"
       from orders o
       join users u on u.id = o.sales_executive_id
       left join order_items oi on oi.order_id = o.id
-      left join (
-        select order_item_id, sum(litres) as rlitres
-        from sales_return_items where kind = 'oil' group by order_item_id
-      ) ret on ret.order_item_id = oi.id
       where o.order_date between ${range.from}::date and ${range.to}::date
         and o.order_status <> 'cancelled'
       group by u.id, u.name
@@ -543,14 +568,10 @@ export async function getMetricAgentCustomers(
         from (
           select
             o.id, o.order_code as code, o.created_at,
-            coalesce(sum(greatest((oi.quantity_units * oi.pack_size_litres) - coalesce(ret.rlitres, 0), 0))
+            coalesce(sum(${netOilLitres(sql)})
               filter (where oi.product_id is not null), 0)::numeric as litres
           from orders o
           left join order_items oi on oi.order_id = o.id
-          left join (
-            select order_item_id, sum(litres) as rlitres
-            from sales_return_items where kind = 'oil' group by order_item_id
-          ) ret on ret.order_item_id = oi.id
           where o.customer_id = v.customer_id
             and o.sales_executive_id = v.executive_id
             and o.order_date = v.visit_date
@@ -611,15 +632,11 @@ export async function getMetricAgentCustomers(
         o.order_date as "date",
         o.created_at as "createdAt",
         o.order_status as "orderStatus",
-        coalesce(sum(greatest((oi.quantity_units * oi.pack_size_litres) - coalesce(ret.rlitres, 0), 0)) filter (where oi.product_id is not null), 0)::numeric as "litres",
+        coalesce(sum(${netOilLitres(sql)}) filter (where oi.product_id is not null), 0)::numeric as "litres",
         count(*) filter (where oi.product_id is not null)::int as "oilLines"
       from orders o
       join customers cu on cu.id = o.customer_id
       left join order_items oi on oi.order_id = o.id
-      left join (
-        select order_item_id, sum(litres) as rlitres
-        from sales_return_items where kind = 'oil' group by order_item_id
-      ) ret on ret.order_item_id = oi.id
       where o.sales_executive_id = ${agentId}::uuid
         and o.order_date between ${range.from}::date and ${range.to}::date
         and o.order_status <> 'cancelled'

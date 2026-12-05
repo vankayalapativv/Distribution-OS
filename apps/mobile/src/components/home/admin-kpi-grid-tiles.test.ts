@@ -43,6 +43,8 @@ describe("buildTiles", () => {
     expect(byKey.litres.value).toBe("257.7 L"); // one decimal
     expect(byKey.collections.value).toBe("₹45,000"); // rounded inr
     expect(byKey.collections.sub).toBe("8 entries");
+    // Ordered-oils sub mirrors the web card's "net of cancellations & returns".
+    expect(byKey.ordered.sub).toBe("15 orders · net of cancellations & returns");
     expect(typeof byKey.executives.onPress).toBe("function");
     // Brand tiles (display-only, no onPress).
     expect(byKey["brand:Shell"].value).toBe("120 L");

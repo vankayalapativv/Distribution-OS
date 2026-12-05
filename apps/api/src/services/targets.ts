@@ -88,9 +88,9 @@ async function getOilActuals(sql: SqlClient, userId: string) {
     )
     select
       oi.segment as "segment",
-      coalesce(sum(oi.total_litres - coalesce(ret.rlitres, 0)) filter (where o.order_date = b.today), 0)::numeric   as "todayLitres",
-      coalesce(sum(oi.total_litres - coalesce(ret.rlitres, 0)) filter (where o.order_date >= b.wstart), 0)::numeric as "weekLitres",
-      coalesce(sum(oi.total_litres - coalesce(ret.rlitres, 0)) filter (where o.order_date >= b.mstart), 0)::numeric as "monthLitres"
+      coalesce(sum(greatest(oi.total_litres - coalesce(ret.rlitres, 0), 0)) filter (where o.order_date = b.today), 0)::numeric   as "todayLitres",
+      coalesce(sum(greatest(oi.total_litres - coalesce(ret.rlitres, 0), 0)) filter (where o.order_date >= b.wstart), 0)::numeric as "weekLitres",
+      coalesce(sum(greatest(oi.total_litres - coalesce(ret.rlitres, 0), 0)) filter (where o.order_date >= b.mstart), 0)::numeric as "monthLitres"
     from bounds b
     join orders o
       on o.sales_executive_id = ${userId}::uuid
@@ -308,7 +308,7 @@ async function getPeriodOilActualsByUser(sql: SqlClient, start: string, end: str
     select
       o.sales_executive_id as "userId",
       oi.segment as "segment",
-      coalesce(sum(oi.total_litres - coalesce(ret.rlitres, 0)), 0)::numeric as "litres"
+      coalesce(sum(greatest(oi.total_litres - coalesce(ret.rlitres, 0), 0)), 0)::numeric as "litres"
     from orders o
     join order_items oi on oi.order_id = o.id and oi.product_id is not null
     left join (

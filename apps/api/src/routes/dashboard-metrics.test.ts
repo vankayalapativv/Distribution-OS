@@ -14,7 +14,8 @@ const env = {
 };
 
 vi.mock("@neondatabase/serverless", () => ({
-  neon: () => async (strings: TemplateStringsArray, ...values: unknown[]) => {
+  neon: () => {
+    const client = async (strings: TemplateStringsArray, ...values: unknown[]) => {
     const query = strings.join(" ");
 
     if (query.includes("auth_app_profile")) {
@@ -131,6 +132,13 @@ vi.mock("@neondatabase/serverless", () => ({
       ];
 
     return [];
+    };
+    // This fake routes by the STATIC query text (the `/* tag */`), so an
+    // interpolated `sql.unsafe(...)` fragment is inert here. Mirror real neon's
+    // `.unsafe` by returning an OBJECT (the scoped client wraps it in a Proxy,
+    // which rejects a non-object target) so composition doesn't crash.
+    (client as unknown as { unsafe: (t: string) => unknown }).unsafe = (text) => ({ unsafeRawSql: text });
+    return client;
   },
 }));
 

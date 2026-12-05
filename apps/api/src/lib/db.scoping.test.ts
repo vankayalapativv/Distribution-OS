@@ -55,4 +55,21 @@ describe("createScopedSqlClient", () => {
     expect(sent).toHaveLength(5); // 3 scope + 2 user
     expect(res).toHaveLength(2); // scope rows stripped
   });
+
+  it("forwards an interpolated unsafe fragment to the base driver as a value (composition)", async () => {
+    // The dashboard "ordered oils" queries compose a shared net-litres expression
+    // via `${sql.unsafe(...)}`. This guards that the scope Proxy passes that
+    // fragment THROUGH to the base driver as an interpolated value (so neon can
+    // inline it) rather than awaiting/flattening it into a bound param.
+    const b = fakeBase();
+    const sql = createScopedSqlClient(b as unknown as SqlClient, "ent-4");
+    const frag = sql.unsafe("greatest(x, 0)");
+    await sql`select sum(${frag}) from t`;
+    const sent = b.transaction.mock.calls[0][0];
+    const userQuery = sent[sent.length - 1]; // last after the 3 scope rows
+    expect(userQuery.kind).toBe("tpl");
+    expect(userQuery.values).toHaveLength(1);
+    // the wrapped unsafe descriptor is forwarded intact (read through the Proxy)
+    expect(userQuery.values[0]).toMatchObject({ kind: "unsafe", text: "greatest(x, 0)" });
+  });
 });

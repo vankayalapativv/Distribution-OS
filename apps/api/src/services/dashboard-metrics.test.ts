@@ -205,7 +205,8 @@ describe("ordered-oil queries keep their cancel/return/clamp guards", () => {
     sql.calls.find((c) => c.tag === tag)!.text.replace(/\s+/g, " ");
 
   const CANCEL = /order_status <> 'cancelled'/;
-  const RETURNS = /ret\.rlitres/; // the per-line returns subtraction uses this alias
+  // the per-line returns subtraction is a correlated subquery bounded to the line
+  const RETURNS = /sales_return_items sri where sri\.order_item_id = oi\.id/;
   const CLAMP = /greatest\(/; // net litres floored at 0
   const OIL_ORDER_COUNT = /count\(distinct o\.id\) filter \(where oi\.product_id is not null\)/;
 

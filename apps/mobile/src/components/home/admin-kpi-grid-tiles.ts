@@ -46,7 +46,9 @@ export function buildTiles(
       icon: "speedometer", fg: "#059669", badge: "bg-emerald-50", onPress: open("productivity") },
     { key: "ordered", label: "Total Ordered Oils", subDynamic: true,
       value: metrics ? `${fmtL(metrics.orderedOils.litres)} L` : undefined,
-      sub: metrics ? `${num(metrics.orderedOils.orders)} orders` : undefined,
+      // Mirrors the web dashboard card: ordered oils are NET of cancellations &
+      // returns (short-closed remainder dropped, returns subtracted, floored at 0).
+      sub: metrics ? `${num(metrics.orderedOils.orders)} orders · net of cancellations & returns` : undefined,
       icon: "water", fg: "#d97706", badge: "bg-amber-50", onPress: open("ordered") },
     { key: "litres", label: "Sold Oil", subDynamic: true,
       value: metrics ? `${fmtL(metrics.sales.litres)} L` : undefined,

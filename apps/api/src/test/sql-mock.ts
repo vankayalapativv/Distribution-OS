@@ -33,6 +33,42 @@ function tagOf(text: string): string {
   return TAG.exec(text)?.[1] ?? "";
 }
 
+/** A composable raw-SQL fragment produced by `sql.unsafe(text)` (e.g. the shared
+ * `netOilLitres` expression). Interpolated into a parent query it is spliced
+ * into the recorded SQL (not treated as a bound param), mirroring how the real
+ * driver inlines an `unsafe` fragment; awaited on its own it runs like a query
+ * (real neon's `.unsafe` is awaitable), resolving by the text's `/* tag *\/`. */
+interface SqlFragment extends PromiseLike<Row[]> {
+  __frag: true;
+  text: string;
+}
+
+function isFragment(v: unknown): v is SqlFragment {
+  return typeof v === "object" && v !== null && (v as SqlFragment).__frag === true;
+}
+
+/**
+ * Render a tagged-template call to the `{ text, params }` the real driver would
+ * build. Non-fragment interpolations become ` ? ` placeholders with the value
+ * recorded as a param (matching the historical `strings.join(" ? ")`); an
+ * `unsafe` fragment is spliced in textually, so composed SQL — like the shared
+ * net-oil-litres expression — appears verbatim in the recorded query.
+ */
+function render(strings: readonly string[], values: unknown[]): { text: string; params: unknown[] } {
+  let text = strings[0] ?? "";
+  const params: unknown[] = [];
+  values.forEach((v, i) => {
+    if (isFragment(v)) {
+      text += v.text;
+    } else {
+      text += " ? ";
+      params.push(v);
+    }
+    text += strings[i + 1] ?? "";
+  });
+  return { text, params };
+}
+
 /** Build a mock SqlClient. `responses` maps a query's `/* tag *\/` to its rows. */
 export function makeSql(responses: Record<string, QueryResponder> = {}): SqlClient & { calls: RecordedCall[] } {
   const calls: RecordedCall[] = [];
@@ -51,15 +87,25 @@ export function makeSql(responses: Record<string, QueryResponder> = {}): SqlClie
     if (!Array.isArray((strings as unknown as { raw?: unknown }).raw)) {
       return { __fragment: true, strings, values } as unknown as Promise<Row[]>;
     }
-    const text = (strings as readonly string[]).join(" ? ");
-    calls.push({ tag: tagOf(text), text, params: values });
-    return Promise.resolve(resolve(text, values));
+    // `render` splices any interpolated `unsafe` fragment's SQL into the text
+    // (so the recorded query matches what the real driver sends) and records the
+    // rest as ` ? ` params.
+    const { text, params } = render(strings as readonly string[], values);
+    calls.push({ tag: tagOf(text), text, params });
+    return Promise.resolve(resolve(text, params));
   }) as unknown as SqlClient & { calls: RecordedCall[] };
 
   (fn as unknown as { transaction: (s: unknown[]) => Promise<unknown[]> }).transaction = async (stmts) =>
     Promise.all(stmts as Promise<unknown>[]);
-  (fn as unknown as { unsafe: (t: string) => Promise<Row[]> }).unsafe = (text) =>
-    Promise.resolve(resolve(`/*unsafe*/ ${text}`, []));
+  // `sql.unsafe(text)` is a raw-SQL fragment: interpolated into a parent query it
+  // is inlined by `render` (never recorded as its own call); awaited standalone it
+  // runs like a query (resolving by the text's `/* tag */`), matching real neon's
+  // awaitable `.unsafe`.
+  (fn as unknown as { unsafe: (t: string) => SqlFragment }).unsafe = (text) => ({
+    __frag: true,
+    text,
+    then: (onF, onR) => Promise.resolve(resolve(text, [])).then(onF, onR),
+  });
   // Neon's parameterized form `sql.query(text, params)` — routes on the text's
   // `/* tag *\/` just like a tagged template, and is recorded in `calls`.
   (fn as unknown as { query: (t: string, p?: unknown[]) => Promise<Row[]> }).query = (text, p = []) => {

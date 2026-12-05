@@ -145,3 +145,35 @@ describe("upsertTarget", () => {
     await expect(upsertTarget(sql, CTX, SE, INPUT)).rejects.toMatchObject({ status: 422 });
   });
 });
+
+// The tag-keyed mock returns canned rows, so this guards the SQL *text*: the
+// per-line net litres must stay floored at 0 (mirrors the dashboard-metrics
+// clamp). Dropping the `greatest(...)` would silently let an over-returned line
+// drag an SE's segment actual negative on the Home card + web Targets page.
+describe("oil-actual queries floor each line's net litres at 0 (clamp guard)", () => {
+  const guardsFor = (sql: { calls: { tag: string; text: string }[] }, tag: string) =>
+    sql.calls.find((c) => c.tag === tag)!.text.replace(/\s+/g, " ");
+  const CLAMP = /greatest\(oi\.total_litres - coalesce\(ret\.rlitres, 0\), 0\)/;
+
+  it("getMyPerformance per-segment actuals clamp each line", async () => {
+    const sql = makeSql({
+      targets_oil_actuals_by_segment: [],
+      targets_collection_actuals: [],
+      targets_current_periods: PERIODS,
+      get_effective_targets: [],
+    });
+    await getMyPerformance(sql, { userId: SE });
+    expect(guardsFor(sql, "targets_oil_actuals_by_segment")).toMatch(CLAMP);
+  });
+
+  it("listExecutiveTargets per-user actuals clamp each line", async () => {
+    const sql = makeSql({
+      targets_current_periods: PERIODS,
+      list_target_ses: [{ id: SE, name: "Asha" }],
+      targets_effective_for_period: [],
+      targets_period_oil_by_user: [],
+    });
+    await listExecutiveTargets(sql, { periodType: "month" });
+    expect(guardsFor(sql, "targets_period_oil_by_user")).toMatch(CLAMP);
+  });
+});

@@ -69,3 +69,21 @@ export const BRAND = {
 // Invoice PDF renderer — the single source of truth for the generated invoice
 // document, rendered on demand from data (api + web + mobile), never stored.
 export { buildInvoiceDoc, DEFAULT_TERMS, type PdfData } from "./invoice-pdf.js";
+
+// Customer field-format rules — one source of truth for the client (web forms)
+// and the server (api gate), so the two can never drift.
+export {
+  CUSTOMER_TEXT_RE,
+  CUSTOMER_GST_RE,
+  CUSTOMER_PAN_RE,
+  CUSTOMER_EMAIL_RE,
+  CUSTOMER_TEXT_MSG,
+  CUSTOMER_GST_MSG,
+  CUSTOMER_PAN_MSG,
+  CUSTOMER_EMAIL_MSG,
+  normalizeCustomerCode,
+  isCustomerText,
+  isCustomerGst,
+  isCustomerPan,
+  isCustomerEmail,
+} from "./customer-field-rules.js";

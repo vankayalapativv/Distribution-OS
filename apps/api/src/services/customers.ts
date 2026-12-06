@@ -10,6 +10,11 @@ import {
   type Row,
   VALID_STATUSES,
   VALID_CUSTOMER_TYPES,
+  CUSTOMER_TEXT_RE,
+  GST_RE,
+  PAN_RE,
+  CUSTOMER_EMAIL_RE,
+  normalizeCustomerCode,
   stringValue,
   nullableStringValue,
   nullableNumberValue,
@@ -649,18 +654,13 @@ export async function updateCustomerSeFields(
     longitude?: number | null;
   },
 ) {
+  const baseline = await fetchCustomerEditBaseline(sql, id);
+  assertCustomerFieldFormats(input, baseline ?? undefined);
   // Block editing the phone to one that belongs to another customer — only when
   // it actually changes, so customers that share a historical number stay
   // editable. Explicit check gives a named message; the DB index (0070) backs it.
-  if (input.phone != null) {
-    const [cur] = (await sql`
-      /* current_phone_for_edit */
-      select right(regexp_replace(coalesce(phone, ''), '\\D', '', 'g'), 10) as "norm"
-      from customers where id = ${id}::uuid
-    `) as Row[];
-    if (cur && normalizedPhone(input.phone) !== stringValue(cur.norm)) {
-      await assertPhoneAvailable(sql, input.phone, id);
-    }
+  if (input.phone != null && baseline && normalizedPhone(input.phone) !== baseline.phoneNorm) {
+    await assertPhoneAvailable(sql, input.phone, id);
   }
 
   let rows;
@@ -805,8 +805,123 @@ async function existingCustomerByClientUuid(sql: SqlClient, clientUuid: string) 
   return row ? mapCustomerRow(row) : null;
 }
 
-/** Validate a new-customer payload (type + mandatory fields + phone shape) and
- *  return the normalized 10-digit phone. Throws 422 on the first problem. */
+/** The subset of customer fields that carry a character/format rule. A create or
+ *  update payload (full or partial) structurally satisfies this. */
+type CustomerTextFields = {
+  legalName?: string | null;
+  tradeName?: string | null;
+  customerName?: string | null;
+  addressStreet?: string | null;
+  addressCity?: string | null;
+  addressState?: string | null;
+  gstNumber?: string | null;
+  panNumber?: string | null;
+  email?: string | null;
+};
+
+/** Field-format + character validation for a customer write (create AND edit) —
+ *  parity with the web Zod schema. Names/address reject symbols & emoji;
+ *  GST/PAN/email must match their shape (GST/PAN normalized to upper-case first).
+ *  A field that is absent, null or blank passes (partial PATCH-friendly).
+ *
+ *  `current` (the stored row, on edit) makes this CHANGED-field-only: a field whose
+ *  incoming value equals what's already stored is skipped, so a record carrying
+ *  legacy non-conforming data (a malformed GST/PAN/email or a name with an old
+ *  symbol) stays editable — the edit form re-sends every prefilled field, and we
+ *  must not reject an untouched one. On create (`current` omitted) every provided
+ *  field is validated. State's characters are checked when present but state is
+ *  never *required* here (the mobile SE flow omits it). Throws 422 on the first
+ *  bad field. */
+function assertCustomerFieldFormats(input: CustomerTextFields, current?: CustomerTextFields): void {
+  // True when `incoming` is being written AND differs from the stored value
+  // (compared in canonical form). On create (no `current`) any provided value is
+  // treated as changed, so everything present is validated.
+  const changed = (
+    incoming: string | null | undefined,
+    stored: string | null | undefined,
+    canon: (s: string) => string,
+  ): boolean => {
+    if (incoming == null) return false;
+    if (!current) return true;
+    return canon(incoming) !== canon(stored ?? "");
+  };
+  const asText = (s: string) => s.trim();
+  const asCode = (s: string) => s.trim().toUpperCase();
+
+  const textFields: [string, string | null | undefined, string | null | undefined][] = [
+    ["legal name", input.legalName, current?.legalName],
+    ["trade name", input.tradeName, current?.tradeName],
+    ["customer name", input.customerName, current?.customerName],
+    ["street / area", input.addressStreet, current?.addressStreet],
+    ["city", input.addressCity, current?.addressCity],
+    ["state", input.addressState, current?.addressState],
+  ];
+  for (const [label, raw, stored] of textFields) {
+    const value = raw?.trim();
+    if (value && changed(raw, stored, asText) && !CUSTOMER_TEXT_RE.test(value)) {
+      throw new ApiError(
+        "INVALID_FIELD",
+        `The ${label} has invalid characters — use letters, numbers, spaces and . , - & ' / ( ) only.`,
+        422,
+      );
+    }
+  }
+  const gst = input.gstNumber?.trim().toUpperCase();
+  if (gst && changed(input.gstNumber, current?.gstNumber, asCode) && !GST_RE.test(gst)) {
+    throw new ApiError("INVALID_FIELD", "GST number must be 15 characters (A–Z, 0–9).", 422);
+  }
+  const pan = input.panNumber?.trim().toUpperCase();
+  if (pan && changed(input.panNumber, current?.panNumber, asCode) && !PAN_RE.test(pan)) {
+    throw new ApiError("INVALID_FIELD", "Enter a valid 10-character PAN (e.g. ABCDE1234F).", 422);
+  }
+  const email = input.email?.trim();
+  if (email && changed(input.email, current?.email, asText) && !CUSTOMER_EMAIL_RE.test(email)) {
+    throw new ApiError("INVALID_FIELD", "Enter a valid email address.", 422);
+  }
+}
+
+/** The stored format-checked fields + normalized phone for one customer — one
+ *  round-trip that feeds both the changed-field format check and the
+ *  duplicate-phone guard on the edit paths. `null` when the id doesn't exist (the
+ *  update then matches no row and the route 404s). */
+async function fetchCustomerEditBaseline(
+  sql: SqlClient,
+  id: string,
+): Promise<(CustomerTextFields & { phoneNorm: string }) | null> {
+  const [row] = (await sql`
+    /* customer_edit_baseline */
+    select
+      legal_name as "legalName",
+      trade_name as "tradeName",
+      customer_name as "customerName",
+      address_street as "addressStreet",
+      address_city as "addressCity",
+      address_state as "addressState",
+      gst_number as "gstNumber",
+      pan_number as "panNumber",
+      email,
+      right(regexp_replace(coalesce(phone, ''), '\\D', '', 'g'), 10) as "phoneNorm"
+    from customers
+    where id = ${id}::uuid
+  `) as Row[];
+  if (!row) return null;
+  return {
+    legalName: nullableStringValue(row.legalName),
+    tradeName: nullableStringValue(row.tradeName),
+    customerName: nullableStringValue(row.customerName),
+    addressStreet: nullableStringValue(row.addressStreet),
+    addressCity: nullableStringValue(row.addressCity),
+    addressState: nullableStringValue(row.addressState),
+    gstNumber: nullableStringValue(row.gstNumber),
+    panNumber: nullableStringValue(row.panNumber),
+    email: nullableStringValue(row.email),
+    phoneNorm: stringValue(row.phoneNorm),
+  };
+}
+
+/** Validate a new-customer payload (type + mandatory fields + phone shape +
+ *  field formats) and return the normalized 10-digit phone. Throws 422 on the
+ *  first problem. */
 function assertValidNewCustomer(input: CreateCustomerInput): string {
   if (!VALID_CUSTOMER_TYPES.has(input.customerType)) {
     throw new ApiError(
@@ -835,6 +950,8 @@ function assertValidNewCustomer(input: CreateCustomerInput): string {
   if (phoneDigits.length < 10) {
     throw new ApiError("INVALID_FIELD", "Enter a valid 10-digit phone number.", 422);
   }
+
+  assertCustomerFieldFormats(input);
   return phoneDigits;
 }
 
@@ -946,8 +1063,8 @@ export async function createCustomer(
       ${input.segment},
       ${input.phone},
       ${input.alternativePhone},
-      ${input.gstNumber},
-      ${input.panNumber},
+      ${normalizeCustomerCode(input.gstNumber)},
+      ${normalizeCustomerCode(input.panNumber)},
       ${input.aadharNumber},
       ${input.addressStreet},
       ${input.addressCity},
@@ -1017,16 +1134,11 @@ export async function updateCustomer(
   id: string,
   input: UpdateCustomerInput,
 ) {
+  const baseline = await fetchCustomerEditBaseline(sql, id);
+  assertCustomerFieldFormats(input, baseline ?? undefined);
   // Same duplicate-phone guard as the SE edit path (only when the phone changes).
-  if (input.phone != null) {
-    const [cur] = (await sql`
-      /* current_phone_for_edit */
-      select right(regexp_replace(coalesce(phone, ''), '\\D', '', 'g'), 10) as "norm"
-      from customers where id = ${id}::uuid
-    `) as Row[];
-    if (cur && normalizedPhone(input.phone) !== stringValue(cur.norm)) {
-      await assertPhoneAvailable(sql, input.phone, id);
-    }
+  if (input.phone != null && baseline && normalizedPhone(input.phone) !== baseline.phoneNorm) {
+    await assertPhoneAvailable(sql, input.phone, id);
   }
 
   const [row] = await sql`
@@ -1040,8 +1152,8 @@ export async function updateCustomer(
       segment           = coalesce(${input.segment}, segment),
       phone             = coalesce(${input.phone}, phone),
       alternative_phone = coalesce(${input.alternativePhone}, alternative_phone),
-      gst_number        = coalesce(${input.gstNumber}, gst_number),
-      pan_number        = coalesce(${input.panNumber}, pan_number),
+      gst_number        = coalesce(${normalizeCustomerCode(input.gstNumber)}, gst_number),
+      pan_number        = coalesce(${normalizeCustomerCode(input.panNumber)}, pan_number),
       aadhar_number     = coalesce(${input.aadharNumber}, aadhar_number),
       address_street    = coalesce(${input.addressStreet}, address_street),
       address_city      = coalesce(${input.addressCity}, address_city),

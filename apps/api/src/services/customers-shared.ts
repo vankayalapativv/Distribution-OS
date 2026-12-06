@@ -110,6 +110,17 @@ export type Row = Record<string, unknown>;
 export const VALID_STATUSES = new Set(["active", "inactive", "suspended"]);
 export const VALID_CUSTOMER_TYPES = new Set(["mechanic", "retail", "lof", "industrial"]);
 
+// Field-format rules — re-exported from the shared package so the web Zod schema
+// (apps/web/.../customer-field-rules.ts) and this server gate read the EXACT same
+// regexes (no parity drift). GST/PAN are normalized to upper-case before matching.
+export {
+  CUSTOMER_TEXT_RE,
+  CUSTOMER_GST_RE as GST_RE,
+  CUSTOMER_PAN_RE as PAN_RE,
+  CUSTOMER_EMAIL_RE,
+  normalizeCustomerCode,
+} from "@distribution-os/shared";
+
 export function stringValue(value: unknown): string {
   return typeof value === "string" ? value : "";
 }

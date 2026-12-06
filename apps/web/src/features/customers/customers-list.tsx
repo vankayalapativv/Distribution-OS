@@ -1,6 +1,5 @@
 "use client";
 
-import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/data-table/data-table";
@@ -9,7 +8,6 @@ import { PageHeader } from "@/components/page-header";
 import { DashboardShell } from "@/features/shell/dashboard-shell";
 import { type ActionConfig } from "@/lib/api-client";
 import { customerColumns, customerSkeleton } from "./customers-columns";
-import { CustomerCreateDialog } from "./customers-create-dialog";
 import { CustomersFilterBar } from "./customers-filter-bar";
 import { useCustomersList } from "./use-customers-list";
 import { cacheCustomer } from "./customers-cache";
@@ -28,17 +26,17 @@ function CustomersInner({
   readonly actionConfig: ActionConfig;
 }) {
   const router = useRouter();
-  const [addOpen, setAddOpen] = useState(false);
   const c = useCustomersList(actionConfig);
 
   return (
-    <>
-      <DashboardShell role={role} active="customers">
-        <PageHeader
-          title="Customers"
-          subtitle={c.isLoading ? "Loading…" : `${c.total} customer${plural(c.total)} in your organisation`}
-          action={canCreate ? <Button onClick={() => setAddOpen(true)}>+ Add Customer</Button> : undefined}
-        />
+    <DashboardShell role={role} active="customers">
+      <PageHeader
+        title="Customers"
+        subtitle={c.isLoading ? "Loading…" : `${c.total} customer${plural(c.total)} in your organisation`}
+        action={
+          canCreate ? <Button onClick={() => router.push("/customers/new")}>+ Add Customer</Button> : undefined
+        }
+      />
 
         <CustomersFilterBar
           search={c.search}
@@ -72,7 +70,7 @@ function CustomersInner({
                 No customers yet.
                 {canCreate && (
                   <span className="mt-4 block">
-                    <Button variant="outline" onClick={() => setAddOpen(true)}>
+                    <Button variant="outline" onClick={() => router.push("/customers/new")}>
                       Add your first customer
                     </Button>
                   </span>
@@ -85,12 +83,7 @@ function CustomersInner({
             router.push(`/customers/${row.id}`);
           }}
         />
-      </DashboardShell>
-
-      {canCreate && (
-        <CustomerCreateDialog open={addOpen} onOpenChange={setAddOpen} actionConfig={actionConfig} />
-      )}
-    </>
+    </DashboardShell>
   );
 }
 

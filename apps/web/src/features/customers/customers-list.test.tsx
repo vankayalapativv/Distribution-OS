@@ -17,9 +17,6 @@ vi.mock("@/components/page-header", () => ({
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: pushMock }) }));
 vi.mock("./customers-filter-bar", () => ({ CustomersFilterBar: () => <div>filter-bar</div> }));
 vi.mock("./customers-columns", () => ({ customerColumns: [{ id: "legalName" }], customerSkeleton: [] }));
-vi.mock("./customers-create-dialog", () => ({
-  CustomerCreateDialog: (p: { open: boolean }) => (p.open ? <div>create-dialog</div> : null),
-}));
 vi.mock("@/components/data-table/data-table", () => ({
   DataTable: (p: { empty: React.ReactNode; onRowClick: (r: { id: string }) => void }) => (
     <div>
@@ -61,13 +58,15 @@ describe("CustomersList", () => {
     fireEvent.click(screen.getByText("row"));
     expect(pushMock).toHaveBeenCalledWith("/customers/c9");
   });
-  it("opens the create dialog from header + the empty-state button", () => {
+  it("navigates to /customers/new from the header + the empty-state button", () => {
     reset();
     render(<CustomersList role="MANAGER" canCreate actionConfig={cfg} />);
     fireEvent.click(screen.getByRole("button", { name: "+ Add Customer" }));
-    expect(screen.getByText("create-dialog")).toBeInTheDocument();
+    expect(pushMock).toHaveBeenCalledWith("/customers/new");
     expect(screen.getByTestId("empty")).toHaveTextContent("No customers yet.");
+    pushMock.mockClear();
     fireEvent.click(screen.getByRole("button", { name: "Add your first customer" }));
+    expect(pushMock).toHaveBeenCalledWith("/customers/new");
   });
   it("shows a Loading… subtitle while the table loads", () => {
     reset({ isLoading: true });

@@ -12,6 +12,7 @@ export function CodeField({
   placeholder,
   allowDash = false,
   containerClassName,
+  error,
 }: {
   readonly label: string;
   readonly name: string;
@@ -19,6 +20,8 @@ export function CodeField({
   readonly placeholder?: string;
   readonly allowDash?: boolean;
   readonly containerClassName?: string;
+  /** Inline validation message shown below the input (red); also flags aria-invalid. */
+  readonly error?: string;
 }) {
   const strip = allowDash ? /[^A-Z0-9-]/g : /[^A-Z0-9]/g;
   return (
@@ -32,10 +35,12 @@ export function CodeField({
         maxLength={length}
         pattern={`${allowDash ? "[A-Z0-9-]" : "[A-Z0-9]"}{${length}}`}
         title={`${label} must be ${length} characters`}
+        aria-invalid={error ? true : undefined}
         onInput={(e) => {
           e.currentTarget.value = e.currentTarget.value.toUpperCase().replace(strip, "").slice(0, length);
         }}
       />
+      {error ? <p className="text-sm text-destructive">{error}</p> : null}
     </div>
   );
 }

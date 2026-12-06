@@ -46,6 +46,7 @@ export function CodeEditField({
   defaultValue,
   allowDash = false,
   containerClassName,
+  error,
 }: {
   readonly label: string;
   readonly name: string;
@@ -53,6 +54,7 @@ export function CodeEditField({
   readonly defaultValue: string;
   readonly allowDash?: boolean;
   readonly containerClassName?: string;
+  readonly error?: string;
 }) {
   const strip = allowDash ? /[^A-Z0-9-]/g : /[^A-Z0-9]/g;
   return (
@@ -62,6 +64,7 @@ export function CodeEditField({
         id={name}
         name={name}
         defaultValue={defaultValue}
+        aria-invalid={error ? true : undefined}
         className="font-mono uppercase"
         maxLength={length}
         pattern={`${allowDash ? "[A-Z0-9-]" : "[A-Z0-9]"}{${length}}`}
@@ -70,6 +73,7 @@ export function CodeEditField({
           e.currentTarget.value = e.currentTarget.value.toUpperCase().replace(strip, "").slice(0, length);
         }}
       />
+      {error ? <p className="text-sm text-destructive">{error}</p> : null}
     </div>
   );
 }

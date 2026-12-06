@@ -27,7 +27,7 @@ const customer = (over: Partial<Customer> = {}): Customer =>
     ...over,
   }) as unknown as Customer;
 
-const renderFields = (c: Customer) =>
+const renderFields = (c: Customer, errors: Record<string, string> = {}) =>
   render(
     <CustomerEditFormFields
       customer={c}
@@ -35,6 +35,7 @@ const renderFields = (c: Customer) =>
       setCustomerType={vi.fn()}
       segments={["Car"]}
       setSegments={vi.fn()}
+      errors={errors}
     />,
   );
 
@@ -58,5 +59,13 @@ describe("CustomerEditFormFields", () => {
     expect((screen.getByLabelText("Credit Limit (₹)") as HTMLInputElement).value).toBe("");
     expect((screen.getByLabelText("Credit Days") as HTMLInputElement).value).toBe("45");
     expect((screen.getByLabelText("City") as HTMLInputElement).value).toBe("");
+  });
+
+  it("renders inline field errors on the flagged inputs", () => {
+    renderFields(customer(), { legalName: "bad name", gstNumber: "bad gst" });
+    expect(screen.getByText("bad name")).toBeInTheDocument();
+    expect(screen.getByText("bad gst")).toBeInTheDocument();
+    expect(screen.getByLabelText(/Legal Name/)).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByLabelText("GST Number")).toHaveAttribute("aria-invalid", "true");
   });
 });

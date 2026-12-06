@@ -19,8 +19,15 @@ export function stringFormValue(formData: FormData, key: string): string {
   return String(formData.get(key) ?? "").trim();
 }
 
+/** Strip non-digits and prefix `+91`, or null when the value has no digits.
+ *  The single source of truth for the Indian-mobile format (used by the
+ *  FormData helper below and the customer-create Zod schema). */
+export function formatIndianPhone(value: string): string | null {
+  const digits = value.replace(/\D/g, "");
+  return digits ? `+91${digits}` : null;
+}
+
 /** Normalise a 10-digit Indian mobile into `+91XXXXXXXXXX`, or null when empty. */
 export function indianPhone(formData: FormData, key: string): string | null {
-  const digits = String(formData.get(key) ?? "").replace(/\D/g, "");
-  return digits ? `+91${digits}` : null;
+  return formatIndianPhone(String(formData.get(key) ?? ""));
 }

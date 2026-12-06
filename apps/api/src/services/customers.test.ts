@@ -107,7 +107,7 @@ describe("listCustomerFilterOptions", () => {
 describe("updateCustomerSeFields", () => {
   it("checks a changed phone, updates, and maps the row", async () => {
     const sql = makeSql({
-      current_phone_for_edit: [{ norm: "9999999999" }],
+      customer_edit_baseline: [{ phoneNorm: "9999999999" }],
       check_duplicate_phone: [], // available
       update_customer_se_fields: [CROW],
     });
@@ -116,10 +116,10 @@ describe("updateCustomerSeFields", () => {
   });
 
   it("rejects an invalid phone and a duplicate phone", async () => {
-    const short = makeSql({ current_phone_for_edit: [{ norm: "9999999999" }] });
+    const short = makeSql({ customer_edit_baseline: [{ phoneNorm: "9999999999" }] });
     await expect(updateCustomerSeFields(short, CTX, "c1", { phone: "123" })).rejects.toMatchObject({ status: 422 });
     const dup = makeSql({
-      current_phone_for_edit: [{ norm: "9999999999" }],
+      customer_edit_baseline: [{ phoneNorm: "9999999999" }],
       check_duplicate_phone: [{ customerCode: "CUST-0002", legalName: "Other" }],
     });
     await expect(updateCustomerSeFields(dup, CTX, "c1", { phone: "8888888888" })).rejects.toMatchObject({ status: 409 });
@@ -146,6 +146,18 @@ describe("updateCustomerSeFields", () => {
   it("404s when no row is updated", async () => {
     const sql = makeSql({ update_customer_se_fields: [] });
     await expect(updateCustomerSeFields(sql, CTX, "c1", { addressCity: "Hyd" })).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("rejects symbols / emoji in the address fields it can edit (422)", async () => {
+    for (const over of [{ addressCity: "Hyderabad$" }, { addressState: "Telangana🛢️" }, { addressStreet: "12/A <b>" }]) {
+      await expect(updateCustomerSeFields(makeSql(), CTX, "c1", over)).rejects.toMatchObject({ status: 422 });
+    }
+  });
+
+  it("allows clean address edits with business punctuation", async () => {
+    const sql = makeSql({ update_customer_se_fields: [CROW] });
+    const res = await updateCustomerSeFields(sql, CTX, "c1", { addressStreet: "12/A, M.G. Road (Opp. Bank)" });
+    expect(res).toMatchObject({ id: "c1" });
   });
 });
 
@@ -183,6 +195,57 @@ describe("createCustomer", () => {
     await expect(createCustomer(sql, CTX, validInput() as never)).rejects.toMatchObject({ status: 422 });
   });
 
+  it("rejects symbols / emoji in names & address (422)", async () => {
+    // phone is checked before formats, so these all reach the format gate with a valid phone.
+    for (const over of [
+      { legalName: "Raj <script>" },
+      { legalName: "Raj Motors 🛢️" },
+      { tradeName: "Acme$" },
+      { addressCity: "Hyderabad;" },
+      { addressState: "Telangana{}" },
+    ]) {
+      await expect(createCustomer(makeSql(), CTX, validInput(over) as never)).rejects.toMatchObject({ status: 422 });
+    }
+  });
+
+  it("rejects a malformed GST / PAN / email (422)", async () => {
+    for (const over of [
+      { gstNumber: "SHORT" },
+      { gstNumber: "29ABCDE1234F1Z!" }, // symbol in the 15
+      { panNumber: "AAA" },
+      { panNumber: "ABCDE12345" }, // right length, wrong shape
+      { email: "not-an-email" },
+    ]) {
+      await expect(createCustomer(makeSql(), CTX, validInput(over) as never)).rejects.toMatchObject({ status: 422 });
+    }
+  });
+
+  it("accepts a well-formed GST/PAN/email and real-world punctuation in names", async () => {
+    const sql = makeSql({
+      check_duplicate_phone: [],
+      validate_owner_is_se: [{ ok: 1 }],
+      next_customer_code: [{ next_seq: 1 }],
+      create_customer: [CROW],
+    });
+    const res = await createCustomer(
+      sql,
+      CTX,
+      validInput({
+        legalName: "A & B Traders Pvt. Ltd.",
+        customerName: "O'Brien (Śrí)",
+        addressStreet: "12/A, MG Road",
+        gstNumber: "29abcde1234f1z5", // lower-case normalises & passes
+        panNumber: "abcde1234f",
+        email: "shop@example.com",
+      }) as never,
+    );
+    expect(res).toMatchObject({ id: "c1" });
+    // GST/PAN are stored canonical (upper-cased), not as the lower-case typed.
+    const insert = sql.calls.find((c) => c.tag === "create_customer")!;
+    expect(insert.params).toContain("29ABCDE1234F1Z5");
+    expect(insert.params).toContain("ABCDE1234F");
+  });
+
   it("recovers the winner on a concurrent client_uuid race, and rethrows other errors", async () => {
     let seen = 0;
     const sql = makeSql({
@@ -212,7 +275,7 @@ describe("createCustomer", () => {
 describe("updateCustomer", () => {
   it("checks a changed phone and updates", async () => {
     const sql = makeSql({
-      current_phone_for_edit: [{ norm: "9999999999" }],
+      customer_edit_baseline: [{ phoneNorm: "9999999999" }],
       check_duplicate_phone: [],
       update_customer: [CROW],
     });
@@ -221,6 +284,43 @@ describe("updateCustomer", () => {
 
   it("404s when the customer is missing", async () => {
     await expect(updateCustomer(makeSql({ update_customer: [] }), CTX, "c1", {} as never)).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("lets a legacy non-conforming field through when the user didn't change it", async () => {
+    // Stored GST + legal name are malformed (legacy data). The edit re-sends them
+    // unchanged (same value) while editing only the city → must NOT 422; the
+    // changed-field-only gate skips the untouched legacy fields.
+    const sql = makeSql({
+      customer_edit_baseline: [{ legalName: "Raj <old> Motors", gstNumber: "BADGST", phoneNorm: "9876543210" }],
+      update_customer: [CROW],
+    });
+    const res = await updateCustomer(sql, CTX, "c1", {
+      legalName: "Raj <old> Motors",
+      gstNumber: "BADGST",
+      addressCity: "Warangal",
+    } as never);
+    expect(res).toMatchObject({ id: "c1" });
+  });
+
+  it("still 422s when the user changes a field to an invalid value", async () => {
+    const sql = makeSql({
+      customer_edit_baseline: [{ gstNumber: "29ABCDE1234F1Z5", phoneNorm: "9876543210" }],
+      update_customer: [CROW],
+    });
+    await expect(
+      updateCustomer(sql, CTX, "c1", { gstNumber: "NOWBROKEN" } as never),
+    ).rejects.toMatchObject({ status: 422 });
+  });
+
+  it("normalizes GST/PAN to upper-case on store", async () => {
+    const sql = makeSql({
+      customer_edit_baseline: [{ phoneNorm: "9876543210" }],
+      update_customer: [CROW],
+    });
+    await updateCustomer(sql, CTX, "c1", { gstNumber: "29abcde1234f1z5", panNumber: "abcde1234f" } as never);
+    const call = sql.calls.find((c) => c.tag === "update_customer")!;
+    expect(call.params).toContain("29ABCDE1234F1Z5");
+    expect(call.params).toContain("ABCDE1234F");
   });
 });
 

@@ -6,7 +6,6 @@ import { useTableUrlState } from "@/components/data-table/use-table-url-state";
 import { DataTable } from "@/components/data-table/data-table";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { SearchSelect } from "@/components/ui/search-select";
 import { CustomerSearchSelect } from "@/features/customers/customer-search-select";
 import { type ActionConfig } from "@/lib/api-client";
@@ -71,9 +70,8 @@ export function StockActivityView({
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-end gap-2">
-        <div className="min-w-[180px] flex-1">
-          <Label className="mb-1.5 block text-xs text-muted-foreground">Search</Label>
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="w-[320px] max-w-full">
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -81,8 +79,7 @@ export function StockActivityView({
             className="h-9 bg-white"
           />
         </div>
-        <div className="w-[170px]">
-          <Label className="mb-1.5 block text-xs text-muted-foreground">Type</Label>
+        <div className="w-[170px] ml-auto">
           <SearchSelect
             items={TYPE_OPTIONS}
             valueKey={url.filters.type}
@@ -96,7 +93,6 @@ export function StockActivityView({
           />
         </div>
         <div className="w-[240px]">
-          <Label className="mb-1.5 block text-xs text-muted-foreground">Customer</Label>
           <CustomerSearchSelect
             actionConfig={actionConfig}
             valueKey={url.filters.customerId}

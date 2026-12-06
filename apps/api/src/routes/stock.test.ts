@@ -28,9 +28,10 @@ vi.mock("../services/stock", () => ({
   listInvoiceStockActivity: vi.fn().mockResolvedValue([{ invoiceId: "inv-1", kind: "sale", invoiceNumber: "SA/1", units: 25, lineCount: 1, value: 17700 }]),
   listStockActivity: vi.fn().mockResolvedValue({ rows: [{ kind: "sale", docNumber: "SA/1", date: "2026-06-01", party: "Acme", locationName: "Main", value: 100, lineCount: 1, refId: "inv-1", groupKind: null, groupKey: null, locationId: "l1", customerId: "c1" }], total: 1, page: 1, pageSize: 8 }),
   listBalances: vi.fn().mockResolvedValue({ rows: [] }),
+  STOCK_STATUSES: ["all", "in_stock", "low", "out"],
   listGrns: vi.fn().mockResolvedValue({ rows: [] }),
   listMovements: vi.fn().mockResolvedValue({ rows: [] }),
-  listNearExpiry: vi.fn().mockResolvedValue([]),
+  listNearExpiry: vi.fn().mockResolvedValue({ rows: [], total: 0, page: 1, pageSize: 500 }),
   listSkus: vi.fn().mockResolvedValue([]),
   listTransfers: vi.fn().mockResolvedValue({ rows: [] }),
   lookupProductStock: vi.fn().mockResolvedValue({ product: { id: "p1" }, balances: [], totals: { qtyUnits: 0, litres: 0 }, batches: [], movements: [] }),
@@ -58,6 +59,8 @@ describe("stock routes — reads", () => {
     expect((await get("/locations?activeOnly=1")).status).toBe(200);
     expect((await get("/skus?search=oil&brand=Fuchs")).status).toBe(200);
     expect((await get("/balances?locationId=l1&search=x&lowOnly=1&page=1&pageSize=20")).status).toBe(200);
+    expect((await get("/balances?locationId=l1&status=out")).status).toBe(200);
+    expect((await get("/balances?locationId=l1&status=bogus")).status).toBe(200); // invalid status ignored, not a 400
     expect((await get("/balances/summary?locationId=l1")).status).toBe(200);
     expect((await get("/movements?locationId=l1&productId=p1&kind=grn&page=1&pageSize=20")).status).toBe(200);
     for (const p of ["/grn", "/transfers", "/adjustments"]) expect((await get(p + "?locationId=l1&page=1&pageSize=5")).status).toBe(200);
@@ -103,6 +106,7 @@ describe("stock routes — reads", () => {
   it("near-expiry — with and without filters", async () => {
     expect((await get("/near-expiry?locationId=l1&withinDays=30")).status).toBe(200);
     expect((await get("/near-expiry")).status).toBe(200);
+    expect((await get("/near-expiry?search=fuchs&page=1&pageSize=8")).status).toBe(200);
   });
   it("summary/by-godown — returns the per-godown breakdown", async () => {
     const res = await get("/summary/by-godown");

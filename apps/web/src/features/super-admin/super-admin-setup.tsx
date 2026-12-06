@@ -43,7 +43,6 @@ function SuperAdminSetupInner({
     <>
       <DashboardShell role="SUPER_ADMIN" active="users-teams">
         <PageHeader
-          crumbs={[{ label: "Configure" }, { label: "Users" }]}
           title="Users"
           subtitle={list.isLoading ? "Loading…" : `${list.total} user${plural(list.total)}`}
           action={<Button onClick={d.openAddUser}>+ Add User</Button>}

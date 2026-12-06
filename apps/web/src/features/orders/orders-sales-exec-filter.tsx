@@ -1,7 +1,6 @@
 "use client";
 
 import { Users } from "lucide-react";
-import { Label } from "@/components/ui/label";
 import { SearchSelect } from "./search-select";
 import { initials } from "./order-se-initials";
 import type { SalesExecutive } from "./orders-api";
@@ -28,7 +27,6 @@ export function OrdersSalesExecFilter({
 }) {
   return (
     <div className="w-[190px]">
-      <Label className="text-xs text-muted-foreground mb-1.5 block">Sales Executive</Label>
       <SearchSelect
         items={[{ id: "", name: "All executives" }, ...salesExecutives]}
         valueKey={salesExecutiveId}

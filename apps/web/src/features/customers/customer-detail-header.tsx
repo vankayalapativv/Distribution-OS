@@ -25,11 +25,6 @@ export function CustomerDetailHeader({
 }) {
   return (
     <PageHeader
-      crumbs={[
-        { label: "Management" },
-        { label: "Customers", href: "/customers" },
-        { label: customer.legalName },
-      ]}
       title={customer.legalName}
       subtitle={
         <span className="flex flex-wrap items-center gap-x-3 gap-y-1">

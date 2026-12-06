@@ -27,8 +27,6 @@ export function LogisticsToolbar({
   onClear,
   onRefresh,
   isFetching,
-  isLoading,
-  total,
 }: {
   readonly view: View;
   readonly setView: (view: View) => void;
@@ -39,8 +37,6 @@ export function LogisticsToolbar({
   readonly onClear: () => void;
   readonly onRefresh: () => void;
   readonly isFetching: boolean;
-  readonly isLoading: boolean;
-  readonly total: number;
 }) {
   const cal = useRangeAutoClose(setDateRange);
   return (
@@ -56,10 +52,10 @@ export function LogisticsToolbar({
       <div className="relative">
         <Search size={15} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground/60" />
         <Input value={qInput} onChange={(e) => setQInput(e.target.value)}
-          placeholder={VIEW_CONFIG[view].searchPlaceholder} className="h-9 w-56 pl-8" />
+          placeholder={VIEW_CONFIG[view].searchPlaceholder} className="h-9 w-[320px] max-w-full pl-8" />
       </div>
       <Popover open={cal.open} onOpenChange={cal.onOpenChange}>
-        <PopoverTrigger className="flex h-9 w-56 items-center justify-between gap-2 rounded-md border border-input bg-background px-3 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus:outline-none">
+        <PopoverTrigger className="ml-auto flex h-9 w-56 items-center justify-between gap-2 rounded-md border border-input bg-background px-3 text-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus:outline-none">
           <span className={dateRange?.from ? "text-foreground" : ""}>
             {toolbarRangeLabel(dateRange?.from, dateRange?.to)}
           </span>
@@ -71,9 +67,6 @@ export function LogisticsToolbar({
       </Popover>
       <Button variant="outline" onClick={onClear} className="h-9">Clear</Button>
       <Button variant="ghost" size="icon" onClick={onRefresh} className="h-9 w-9" title="Refresh"><RefreshCw size={14} className={isFetching ? "animate-spin" : ""} /></Button>
-      <div className="ml-auto text-xs text-muted-foreground">
-        {isLoading ? "Loading…" : `${total} ${VIEW_CONFIG[view].noun}`}
-      </div>
     </div>
   );
 }

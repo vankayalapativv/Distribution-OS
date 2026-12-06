@@ -71,6 +71,24 @@ describe("listBalances", () => {
     expect(res.total).toBe(0);
     expect(calledTag(sql, "list_balances_all")).toBe(true);
   });
+  it("applies the four-way status filter (binds the value, emits every branch)", async () => {
+    const sql = makeSql({ list_balances_by_location: [row] });
+    await listBalances(sql, { locationId: LOC, status: "out" });
+    const call = sql.calls.find((c) => c.tag === "list_balances_by_location");
+    // All four availability branches are present; the status value is bound, not inlined.
+    expect(call?.text).toContain("'in_stock'");
+    expect(call?.text).toContain("'out'");
+    expect(call?.params).toContain("out");
+  });
+  it("defaults status to 'all' and keeps the legacy lowOnly filter independent", async () => {
+    const sql = makeSql({ list_balances_all: [] });
+    await listBalances(sql, { lowOnly: true });
+    const call = sql.calls.find((c) => c.tag === "list_balances_all");
+    // Status defaults to 'all'; lowOnly adds its own below-reorder condition.
+    expect(call?.params).toContain("all");
+    expect(call?.params).toContain(true);
+    expect(call?.text).toContain("reorder_level is not null");
+  });
 });
 
 describe("balancesSummary", () => {
@@ -104,15 +122,16 @@ describe("listNearExpiry", () => {
         batchNumber: "B123", expiryDate: "2027-01-15", qtyUnits: "10",
         rackNo: "R1", shelfNo: "S2", binNo: null,
         grnNumber: "GRN-00001", receivedDate: "2026-11-01", supplierName: "ACME",
-        locationId: LOC, locationName: "Main", daysToExpiry: "42", onHandQty: "6",
+        locationId: LOC, locationName: "Main", daysToExpiry: "42", onHandQty: "6", totalCount: "1",
       }],
     });
-    const rows = await listNearExpiry(sql, { withinDays: 90 });
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ productName: "Fuchs 5W-30", batchNumber: "B123", daysToExpiry: 42, onHandQty: 6, binNo: null });
+    const res = await listNearExpiry(sql, { withinDays: 90 });
+    expect(res).toMatchObject({ total: 1, page: 1 });
+    expect(res.rows).toHaveLength(1);
+    expect(res.rows[0]).toMatchObject({ productName: "Fuchs 5W-30", batchNumber: "B123", daysToExpiry: 42, onHandQty: 6, binNo: null });
   });
-  it("returns [] when nothing carries an expiry", async () => {
-    expect(await listNearExpiry(makeSql({ list_near_expiry: [] }), {})).toEqual([]);
+  it("returns an empty page when nothing carries an expiry", async () => {
+    expect(await listNearExpiry(makeSql({ list_near_expiry: [] }), {})).toMatchObject({ rows: [], total: 0 });
   });
 });
 
@@ -131,6 +150,36 @@ describe("document lists", () => {
     const sql = makeSql({ list_adjustments: [{ id: "a1", adjustmentNumber: "ADJ-00001", adjustmentDate: "2026-06-01", reason: "damage", note: null, locationName: "Main", lineCount: "1", totalCount: "1" }] });
     const res = await listAdjustments(sql, {});
     expect(res.rows[0]).toMatchObject({ docNumber: "ADJ-00001", reason: "damage", note: null });
+  });
+  it("recovers the true total on an out-of-range page (window count rode away with the rows)", async () => {
+    // `offset` is the last bound param; a non-zero offset simulates a page past
+    // the end → no rows, so the `count(*) over ()` is lost. The shared helper
+    // re-reads page 1 (offset 0) to recover the real total instead of reporting 0.
+    const grn = {
+      id: "g1", grnNumber: "GRN-1", receivedDate: "2026-06-01", supplierName: "ACME",
+      supplierInvoiceNo: null, locationName: "Main", totalValue: "100", status: "posted", lineCount: "1", totalCount: "7",
+    };
+    const sql = makeSql({
+      list_grns: ({ params }) => (Number(params[params.length - 1]) > 0 ? [] : [grn]),
+    });
+    const res = await listGrns(sql, { page: 99, pageSize: 1 });
+    expect(res.rows).toHaveLength(0);
+    expect(res.total).toBe(7); // recovered from the offset-0 re-read, not 0
+    expect(res.page).toBe(99);
+    // Exactly one extra read: the empty out-of-range page + the offset-0 recovery.
+    expect(sql.calls.filter((c) => c.tag === "list_grns")).toHaveLength(2);
+  });
+  it("does not re-read when page 1 is genuinely empty (single round-trip)", async () => {
+    const sql = makeSql({ list_grns: [] });
+    const res = await listGrns(sql, {});
+    expect(res).toMatchObject({ rows: [], total: 0, page: 1 });
+    expect(sql.calls.filter((c) => c.tag === "list_grns")).toHaveLength(1);
+  });
+  it("keeps the normal page a single round-trip (no recovery read)", async () => {
+    const sql = makeSql({ list_grns: [{ id: "g1", grnNumber: "GRN-1", receivedDate: "2026-06-01", supplierName: "ACME", supplierInvoiceNo: null, locationName: "Main", totalValue: "100", status: "posted", lineCount: "1", totalCount: "3" }] });
+    const res = await listGrns(sql, { page: 1 });
+    expect(res.total).toBe(3);
+    expect(sql.calls.filter((c) => c.tag === "list_grns")).toHaveLength(1);
   });
 });
 
@@ -638,11 +687,11 @@ describe("listNearExpiry (session branches)", () => {
         locationId: LOC, locationName: "Main", daysToExpiry: "640", onHandQty: "0",
       }],
     });
-    const rows = await listNearExpiry(sql, { locationId: "  l1  ", withinDays: 30.9 });
-    expect(rows[0]).toMatchObject({ brand: null, batchNumber: null, rackNo: null, shelfNo: null, binNo: "BN9", expiryDate: "2028-08-15" });
+    const res = await listNearExpiry(sql, { locationId: "  l1  ", withinDays: 30.9 });
+    expect(res.rows[0]).toMatchObject({ brand: null, batchNumber: null, rackNo: null, shelfNo: null, binNo: "BN9", expiryDate: "2028-08-15" });
   });
   it("treats a non-positive within-days as no limit", async () => {
-    expect(await listNearExpiry(makeSql({ list_near_expiry: [] }), { withinDays: 0 })).toEqual([]);
+    expect(await listNearExpiry(makeSql({ list_near_expiry: [] }), { withinDays: 0 })).toMatchObject({ rows: [], total: 0 });
   });
 });
 

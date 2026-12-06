@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowLeft, Boxes, Droplet, MoreVertical, PackageOpen, Pencil, Plus, Wallet } from "lucide-react";
+import { AlertTriangle, Boxes, Droplet, MoreVertical, PackageOpen, Pencil, Plus, Wallet } from "lucide-react";
 import { withQueryClient } from "@/components/data-table/query-provider";
 import { useUrlState } from "@/lib/use-url-state";
 import { PageHeader } from "@/components/page-header";
@@ -28,6 +28,8 @@ import {
 } from "./stock-api";
 import { ACT_META, activityRef, type ActivityKind, type ActivityRef } from "./activity-shared";
 import { StockActivityView } from "./stock-activity-view";
+import { StockBalancesView } from "./stock-balances-view";
+import { StockNearExpiryView } from "./stock-near-expiry-view";
 import { StockDocDetailDialog, type DocRef } from "./stock-doc-detail";
 import { StockLookupDialog } from "./stock-lookup-dialog";
 import { GodownBreakdownDialog, LowStockDialog, type GodownMetric } from "./stock-godown-dialog";
@@ -37,15 +39,14 @@ import { InvoiceStockDetailDialog, type InvoiceStockRef } from "./stock-invoice-
 type Role = "SUPER_ADMIN" | "MANAGER" | "ACCOUNTANT";
 /** Stock home is a dashboard; "View all" drills into one full list. */
 type View = "home" | "balances" | "activity" | "near-expiry";
-const PAGE = 10;
-const REASON_LABEL: Record<string, string> = { damage: "Damage", count_correction: "Count correction", write_off: "Write-off", expiry: "Expiry", other: "Other" };
-/** Right-aligned hint text for each drill-down view's toolbar. */
-const TOOLBAR_HINT: Record<View, string> = {
-  home: "Your stock at a glance",
-  balances: "On hand = sum of the ledger",
-  activity: "Newest first · click a row for its document",
-  "near-expiry": "Soonest to expire first",
+// Breadcrumb label for each drill-down (matches its on-screen section title); the
+// home view has no crumb — it IS the Stock Journal list the trail derives to.
+const VIEW_CRUMB: Record<Exclude<View, "home">, string> = {
+  balances: "On hand",
+  activity: "Recent activity",
+  "near-expiry": "Expiring soon",
 };
+const REASON_LABEL: Record<string, string> = { damage: "Damage", count_correction: "Count correction", write_off: "Write-off", expiry: "Expiry", other: "Other" };
 
 // ── Compact KPI row — interactive cards open a drill-down popup; static cards just display ──
 const KPI_CARD = "rounded-xl border p-4 text-left transition-colors hover:border-foreground/25 hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
@@ -328,58 +329,6 @@ function EmptyStock({ filtered, canWrite, onOpening, onGrn }: Readonly<{ filtere
   );
 }
 
-function BalancesTable({ rows, loading, canWrite, onEditReorder, filtered, onOpening, onGrn, skeletonRows = 6 }: Readonly<{
-  rows: BalanceRow[]; loading: boolean; canWrite: boolean; onEditReorder: (r: BalanceRow) => void; filtered: boolean; onOpening: () => void; onGrn: () => void; skeletonRows?: number;
-}>) {
-  return (
-    <table className="w-full text-sm">
-      <thead>
-        <tr className="border-b border-border text-xs tracking-wide text-muted-foreground">
-          <th className="px-4 py-2.5 text-left font-semibold">SKU</th>
-          <th className="px-4 py-2.5 text-left font-semibold">Godown</th>
-          <th className="px-4 py-2.5 text-right font-semibold">Qty</th>
-          <th className="px-4 py-2.5 text-right font-semibold">Litres</th>
-          <th className="px-4 py-2.5 text-right font-semibold">Reorder</th>
-        </tr>
-      </thead>
-      <tbody>
-        {(() => {
-          if (loading) {
-            return <SkRows rows={skeletonRows} cells={[{ w: "w-40", stack: "w-24" }, { w: "w-28" }, { w: "w-10", align: "right" }, { w: "w-12", align: "right" }, { w: "w-8", align: "right" }]} />;
-          }
-          if (rows.length === 0) {
-            return <tr><td colSpan={5} className="px-4 py-8"><EmptyStock filtered={filtered} canWrite={canWrite} onOpening={onOpening} onGrn={onGrn} /></td></tr>;
-          }
-          return rows.map((r) => (
-            <tr key={`${r.locationId}|${r.productId}|${r.packSizeLitres}`} className="border-b border-border/60 last:border-0 hover:bg-accent/40">
-              <td className="px-4 py-2.5">
-                <div className="font-medium text-foreground">{r.productName}</div>
-                <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                  <span>{packLabel(r.packSizeLitres, r.unit)}</span>
-                  {r.brand && <span className="rounded bg-muted px-1.5 py-0.5 font-medium text-muted-foreground">{r.brand}</span>}
-                  {r.segment && <span className="rounded bg-muted px-1.5 py-0.5 font-medium text-muted-foreground">{r.segment}</span>}
-                </div>
-              </td>
-              <td className="px-4 py-2.5"><span className="inline-flex items-center gap-1.5 text-muted-foreground"><span className="size-1.5 rounded-full bg-muted-foreground/40" />{r.locationName}</span></td>
-              <td className="px-4 py-2.5 text-right font-mono">
-                <span className={r.belowReorder ? "font-bold text-amber-700" : "text-foreground"}>{r.qtyUnits}</span>
-                {r.belowReorder && <span className="ml-1.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700">LOW</span>}
-              </td>
-              <td className="px-4 py-2.5 text-right font-mono text-foreground">{litres(r.litres)}</td>
-              <td className="px-4 py-2.5 text-right">
-                <div className="flex items-center justify-end gap-1.5">
-                  <span className="font-mono text-muted-foreground">{r.reorderLevel ?? "—"}</span>
-                  {canWrite && <button type="button" onClick={() => onEditReorder(r)} aria-label="Set reorder level" className="text-muted-foreground/60 hover:text-foreground"><Pencil className="size-3.5" /></button>}
-                </div>
-              </td>
-            </tr>
-          ));
-        })()}
-      </tbody>
-    </table>
-  );
-}
-
 // ── On-hand table (home card, Design A: dense; reorder pencil on row hover; brand only, no segment) ──
 function HomeBalances({ rows, loading, canWrite, onEditReorder, onOpening, onGrn }: Readonly<{
   rows: BalanceRow[]; loading: boolean; canWrite: boolean; onEditReorder: (r: BalanceRow) => void; onOpening: () => void; onGrn: () => void;
@@ -441,53 +390,6 @@ function HomeBalances({ rows, loading, canWrite, onEditReorder, onOpening, onGrn
   );
 }
 
-// ── Full near-expiry table (drill-down) ──
-/** Days-left cell colour in the full near-expiry table (expired red, ≤30 amber). */
-function nearExpiryTone(d: number): string {
-  if (d < 0) return "text-destructive font-semibold";
-  if (d <= 30) return "text-amber-600 font-semibold";
-  return "text-foreground";
-}
-
-function NearExpiryTable({ rows, loading }: Readonly<{ rows: NearExpiryRow[]; loading: boolean }>) {
-  if (!loading && rows.length === 0) return <p className="px-4 py-10 text-center text-sm text-muted-foreground">No stock with an expiry date recorded yet. Add batch/expiry details when recording stock-in.</p>;
-  const locParts = (r: NearExpiryRow) => [r.rackNo && `Rack ${r.rackNo}`, r.shelfNo && `Shelf ${r.shelfNo}`, r.binNo && `Bin ${r.binNo}`].filter(Boolean).join(" · ");
-  return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-sm">
-        <thead><tr className="border-b border-border bg-muted/40 text-xs text-muted-foreground">
-          <th className="px-4 py-2.5 text-left font-medium">Product</th>
-          <th className="px-3 py-2.5 text-left font-medium">Batch</th>
-          <th className="px-3 py-2.5 text-right font-medium">Rate</th>
-          <th className="px-3 py-2.5 text-left font-medium">Expiry</th>
-          <th className="px-3 py-2.5 text-right font-medium">Days left</th>
-          <th className="px-3 py-2.5 text-right font-medium">On hand</th>
-          <th className="px-3 py-2.5 text-left font-medium">Location</th>
-          <th className="px-3 py-2.5 text-left font-medium">Source</th>
-        </tr></thead>
-        <tbody>
-          {loading && <SkRows rows={8} cells={[{ w: "w-40", stack: "w-20" }, { w: "w-16" }, { w: "w-12", align: "right" }, { w: "w-20" }, { w: "w-10", align: "right" }, { w: "w-12", align: "right" }, { w: "w-24", stack: "w-16" }, { w: "w-20" }]} />}
-          {!loading && rows.map((r) => {
-            const d = r.daysToExpiry;
-            const tone = nearExpiryTone(d);
-            return (
-              <tr key={r.id} className="border-b border-border/60 last:border-0">
-                <td className="px-4 py-2.5"><div className="font-medium text-foreground">{r.productName}</div><div className="text-xs text-muted-foreground">{packLabel(r.packSizeLitres, r.unit)}{r.brand ? ` · ${r.brand}` : ""}</div></td>
-                <td className="px-3 py-2.5 font-mono text-xs">{r.batchNumber ?? "—"}</td>
-                <td className="px-3 py-2.5 text-right font-mono text-xs">{r.rate != null ? r.rate.toLocaleString("en-IN") : "—"}</td>
-                <td className="px-3 py-2.5">{formatMonthYear(r.expiryDate)}</td>
-                <td className={`px-3 py-2.5 text-right tabular-nums ${tone}`}>{d < 0 ? `expired ${-d}d` : `${d}d`}</td>
-                <td className="px-3 py-2.5 text-right tabular-nums">{r.onHandQty.toLocaleString("en-IN")}</td>
-                <td className="px-3 py-2.5"><div>{r.locationName}</div>{locParts(r) && <div className="text-xs text-muted-foreground">{locParts(r)}</div>}</td>
-                <td className="px-3 py-2.5 text-xs text-muted-foreground">{r.grnNumber}</td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
-  );
-}
 
 function ReorderDialog({ actionConfig, row, onClose, onDone }: Readonly<{ actionConfig: ActionConfig; row: BalanceRow; onClose: () => void; onDone: () => void }>) {
   const [value, setValue] = useState(row.reorderLevel == null ? "" : String(row.reorderLevel));
@@ -653,20 +555,6 @@ function StockJournalInner({ role, actionConfig }: { readonly role: Role; readon
   const url = useUrlState();
   const view = (url.get("view") || "home") as View;
   const locationId = url.get("loc");
-  const appliedQ = url.get("q");
-  const lowOnly = url.get("low") === "1";
-  const page = Number(url.get("page")) || 1;
-  const setPage = (p: number) => url.set({ page: p > 1 ? String(p) : null }, "replace");
-  // Local input mirror; debounced into ?q= (resetting to page 1) so live filtering
-  // stays responsive without a URL write per keystroke.
-  const [search, setSearch] = useState(appliedQ);
-  const urlSet = url.set; // stable setter — depend on it, not the recreated `url`
-  useEffect(() => {
-    const t = setTimeout(() => {
-      if (search.trim() !== appliedQ) urlSet({ q: search.trim() || null, page: null }, "replace");
-    }, 350);
-    return () => clearTimeout(t);
-  }, [search, appliedQ, urlSet]);
   const [addOpen, setAddOpen] = useState(false);
   const [reorderRow, setReorderRow] = useState<BalanceRow | null>(null);
   const [detailDoc, setDetailDoc] = useState<DocRef | null>(null);
@@ -695,9 +583,10 @@ function StockJournalInner({ role, actionConfig }: { readonly role: Role; readon
   const showActions = locQ.isLoading || locations.length > 0;
 
   const sumQ = useQuery({ queryKey: ["stock-summary", locationId], queryFn: () => fetchBalancesSummary(actionConfig, loc), enabled: view === "home" || view === "balances" });
-  const nearQ = useQuery({ queryKey: ["stock-near-expiry", locationId], queryFn: () => fetchNearExpiry(actionConfig, { locationId: loc }), enabled: view === "home" || view === "near-expiry" });
+  // The home preview needs the near-expiry list (top 5 + count); the full Expiring-soon
+  // view fetches its own server-paged data (StockNearExpiryView).
+  const nearQ = useQuery({ queryKey: ["stock-near-expiry", locationId], queryFn: () => fetchNearExpiry(actionConfig, { locationId: loc }), enabled: view === "home" });
   const homeBalQ = useQuery({ queryKey: ["stock-balances", "home", locationId], queryFn: () => fetchBalances(actionConfig, { locationId: loc, page: 1, pageSize: 6 }), enabled: view === "home" });
-  const balQ = useQuery({ queryKey: ["stock-balances", locationId, appliedQ, lowOnly, page], queryFn: () => fetchBalances(actionConfig, { locationId: loc, search: appliedQ || undefined, lowOnly, page, pageSize: PAGE }), enabled: view === "balances" });
   // The home "Recent activity" card still uses the client merge (8 rows); the full
   // Activity view now fetches server-side (StockActivityView), so only enable here for home.
   const activity = useActivity(actionConfig, locationId, 8, view === "home");
@@ -709,9 +598,14 @@ function StockJournalInner({ role, actionConfig }: { readonly role: Role; readon
   const nearRows = nearQ.data ?? [];
   const selectedGodown = locationId ? locations.find((l) => l.id === locationId)?.name : null;
   const scope = selectedGodown ? `in ${selectedGodown}` : `across ${locations.length} godown${plural(locations.length)}`;
-  const balTotal = balQ.data?.total ?? 0;
-  const pageCount = Math.max(1, Math.ceil(balTotal / PAGE));
-  const goView = (v: View) => url.set({ view: v === "home" ? null : v, page: null }, "replace");
+  // Switching views clears EVERY drill-down table's own URL params (search, the
+  // balances `stock` filter, the activity `type`/`customerId` filters, sort, page)
+  // so one view's filters never leak into the next.
+  const goView = (v: View) =>
+    url.set(
+      { view: v === "home" ? null : v, page: null, sort: null, dir: null, search: null, stock: null, type: null, customerId: null },
+      "replace",
+    );
   const onActivityDetail = (ref: ActivityRef) => {
     if (ref.kind === "grn-group") setDetailDoc({ kind: "grn-group", invoiceNo: ref.invoiceNo, locationId: ref.locationId });
     else if (ref.kind === "opening-group") setDetailDoc({ kind: "opening-group", date: ref.date, locationId: ref.locationId });
@@ -720,7 +614,7 @@ function StockJournalInner({ role, actionConfig }: { readonly role: Role; readon
   };
 
   return (
-    <DashboardShell role={role} active="stock">
+    <DashboardShell role={role} active="stock" crumb={view === "home" ? undefined : VIEW_CRUMB[view]}>
       <PageHeader
         title="Stock"
         subtitle="On-hand, expiry and activity across your godowns."
@@ -737,24 +631,6 @@ function StockJournalInner({ role, actionConfig }: { readonly role: Role; readon
         <EmptyGodowns canWrite={canWrite} onAdd={() => setAddOpen(true)} />
       ) : (
         <>
-          {/* Toolbar (drill-downs only): back + view-specific filters + hint. Home has no toolbar. */}
-          {view !== "home" && (
-            <div className="flex flex-wrap items-center gap-2">
-              <button type="button" onClick={() => goView("home")} className="inline-flex items-center gap-1.5 rounded-md border border-input bg-background px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground">
-                <ArrowLeft className="size-4" /> Stock home
-              </button>
-              {view === "balances" && (
-                <>
-                  <Input value={search} placeholder="Search a product…" onChange={(e) => setSearch(e.target.value)} className="h-9 max-w-xs" />
-                  <Button variant={lowOnly ? "default" : "outline"} onClick={() => url.set({ low: lowOnly ? null : "1", page: null }, "replace")}>Low stock only</Button>
-                </>
-              )}
-              <span className="ml-auto text-xs text-muted-foreground">
-                {TOOLBAR_HINT[view]}
-              </span>
-            </div>
-          )}
-
           {view === "home" && (
             <div className="flex flex-col gap-4">
               <KpiRow summary={sumQ.data} loading={sumQ.isLoading || switching} scope={scope} onGodown={setGodownMetric} onLow={() => setLowOpen(true)} />
@@ -771,27 +647,20 @@ function StockJournalInner({ role, actionConfig }: { readonly role: Role; readon
           )}
 
           {view === "balances" && (
-            <div className="overflow-hidden rounded-xl border border-border bg-card">
-              {balQ.error ? <p className="px-4 py-6 text-sm text-destructive">{(balQ.error as Error).message}</p> : (
-                <BalancesTable rows={balQ.data?.rows ?? []} loading={balQ.isLoading || switching} canWrite={canWrite} onEditReorder={setReorderRow} filtered={Boolean(search) || lowOnly} onOpening={() => goEntry("opening")} onGrn={() => goEntry("in")} skeletonRows={PAGE} />
+            <StockBalancesView
+              actionConfig={actionConfig}
+              locationId={loc}
+              canWrite={canWrite}
+              onEditReorder={setReorderRow}
+              renderEmpty={(filtered) => (
+                <EmptyStock filtered={filtered} canWrite={canWrite} onOpening={() => goEntry("opening")} onGrn={() => goEntry("in")} />
               )}
-              <div className="flex items-center justify-between border-t border-border px-4 py-3 text-sm text-muted-foreground">
-                <span>{balTotal === 0 ? "No rows" : `Page ${page} of ${pageCount} · ${balTotal} row${plural(balTotal)}`}</span>
-                <div className="flex gap-2">
-                  <Button variant="outline" disabled={page <= 1} onClick={() => setPage(page - 1)}>Prev</Button>
-                  <Button variant="outline" disabled={page >= pageCount} onClick={() => setPage(page + 1)}>Next</Button>
-                </div>
-              </div>
-            </div>
+            />
           )}
 
           {view === "activity" && <StockActivityView actionConfig={actionConfig} onDetail={onActivityDetail} />}
 
-          {view === "near-expiry" && (
-            <div className="overflow-hidden rounded-xl border border-border bg-card">
-              <NearExpiryTable rows={nearRows} loading={nearQ.isLoading || switching} />
-            </div>
-          )}
+          {view === "near-expiry" && <StockNearExpiryView actionConfig={actionConfig} locationId={loc} />}
         </>
       )}
 

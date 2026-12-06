@@ -7,17 +7,22 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
  * Small reusable URL-state hook: read/write individual query params so view state
  * survives the browser Back button, refresh, and sharing.
  *
- * Two write modes, by intent:
+ * Write modes, by intent:
  *  - "replace" (default) — filters, tabs, search, pagination. No history entry, so
  *    tweaking a filter doesn't pollute Back.
  *  - "push" — "navigational" state like a detail drawer or a drill-down. Opening it
  *    adds a history entry, so the browser Back button CLOSES it.
+ *  - "shallow" — like "replace", but via the native History API instead of the Next
+ *    router, so it updates the URL (and `useSearchParams`) WITHOUT re-running the
+ *    server component. Use it for in-page view state on a `force-dynamic` route that
+ *    has a `loading.tsx` — a router.replace there would re-render the segment and
+ *    flash the loading fallback on every click. Back/Forward/refresh still restore it.
  *
  * For full data-table lists (filters + sort + page together) prefer the
  * purpose-built `useTableUrlState`. Use this hook for single params: a tab, a
  * status filter, a selected id / open drawer, a dashboard period or drill-down.
  */
-type WriteMode = "push" | "replace";
+type WriteMode = "push" | "replace" | "shallow";
 
 export interface UrlState {
   /** Current value of `key` ("" when absent). */
@@ -44,7 +49,11 @@ export function useUrlState(): UrlState {
       const qs = next.toString();
       const url = qs ? `${pathname}?${qs}` : pathname;
       if (mode === "push") router.push(url, { scroll: false });
-      else router.replace(url, { scroll: false });
+      else if (mode === "shallow" && typeof window !== "undefined") {
+        // Native History API: Next keeps useSearchParams/usePathname in sync but
+        // does NOT re-run the server component — no loading.tsx flash on in-page writes.
+        window.history.replaceState(null, "", url);
+      } else router.replace(url, { scroll: false });
     },
     [spString, pathname, router],
   );

@@ -35,7 +35,6 @@ function CustomersInner({
     <>
       <DashboardShell role={role} active="customers">
         <PageHeader
-          crumbs={[{ label: "Management" }, { label: "Customers" }]}
           title="Customers"
           subtitle={c.isLoading ? "Loading…" : `${c.total} customer${plural(c.total)} in your organisation`}
           action={canCreate ? <Button onClick={() => setAddOpen(true)}>+ Add Customer</Button> : undefined}

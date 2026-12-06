@@ -30,9 +30,9 @@ export function CustomersFilterBar({
         placeholder="Search by name, phone, or code…"
         value={search}
         onChange={(e) => setSearch(e.target.value)}
-        className="h-9 w-72 bg-white"
+        className="h-9 w-[320px] max-w-full bg-white"
       />
-      <div className="w-[190px]">
+      <div className="ml-auto w-[190px]">
         <SearchSelect
           items={[{ id: "", name: "All cities" }, ...cities.map((c) => ({ id: c, name: c }))]}
           valueKey={filterCity}

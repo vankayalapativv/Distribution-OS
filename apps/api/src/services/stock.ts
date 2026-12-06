@@ -188,12 +188,53 @@ export async function listSkus(sql: SqlClient, opts: { search?: string | null; b
   }));
 }
 
+/** On-hand availability filter for the balances list.
+ *  - `all`      no filter
+ *  - `in_stock` on hand > 0
+ *  - `low`      on hand > 0 AND below its reorder level (running low, not empty)
+ *  - `out`      on hand ≤ 0 (nothing on the shelf) */
+export type StockStatus = "all" | "in_stock" | "low" | "out";
+export const STOCK_STATUSES: readonly StockStatus[] = ["all", "in_stock", "low", "out"];
+
 export interface BalanceFilters {
   locationId?: string | null;
   search?: string | null;
+  /** New four-way availability filter (preferred). */
+  status?: StockStatus;
+  /** @deprecated legacy boolean — maps to status "low". Kept for old callers. */
   lowOnly?: boolean;
   page?: number | null;
   pageSize?: number | null;
+}
+
+/**
+ * Shared paging result builder for the stock lists that carry their own window
+ * count (`count(*) over () as "totalCount"` on every data row). Runs the query
+ * for the requested page and returns the house `{ rows, total, page, pageSize }`
+ * shape, mapping each row with `map`.
+ *
+ * Why it exists: the window count rides on the data rows, so an OUT-OF-RANGE
+ * page (offset past the end — reachable via URL tampering or a stale deep link)
+ * comes back with zero rows and the count vanishes with them, which would report
+ * `total: 0` while rows actually exist and strand the UI on "page 1 of 1". To
+ * keep `total` honest, re-read the window count ONLY in that empty-but-not-first
+ * case — and with `limit 1`, so the recovery fetches a single row just to read
+ * its `totalCount` (the count is computed over the whole set before the limit).
+ * The normal path stays a single round-trip.
+ */
+async function pagedWithWindowCount<T>(
+  page: number,
+  pageSize: number,
+  run: (offset: number, limit: number) => Promise<Record<string, unknown>[]>,
+  map: (r: Record<string, unknown>) => T,
+): Promise<{ rows: T[]; total: number; page: number; pageSize: number }> {
+  const rows = await run((page - 1) * pageSize, pageSize);
+  if (rows.length > 0) return { rows: rows.map(map), total: num(rows[0].totalCount), page, pageSize };
+  if (page <= 1) return { rows: [], total: 0, page, pageSize };
+  // Out-of-range page: the count rode away with the (absent) rows — re-read ONE
+  // row at offset 0 purely to recover the true window count.
+  const first = await run(0, 1);
+  return { rows: [], total: first.length > 0 ? num(first[0].totalCount) : 0, page, pageSize };
 }
 
 /** On-hand balances. With a locationId the FULL catalogue for that godown is
@@ -202,48 +243,62 @@ export interface BalanceFilters {
 export async function listBalances(sql: SqlClient, f: BalanceFilters) {
   const loc = f.locationId?.trim() || null;
   const search = searchKey(f.search) || null;
+  const status: StockStatus = f.status ?? "all";
+  // Legacy "below reorder" filter (incl. zero-qty) — matches the belowReorder KPI
+  // and its dialog; independent of the four-way `status` dropdown above.
   const low = f.lowOnly === true;
   const pageSize = Math.min(100, Math.max(1, f.pageSize ?? 50));
   const page = Math.max(1, f.page ?? 1);
-  const offset = (page - 1) * pageSize;
 
-  const rows = loc
-    ? await sql`
-        /* list_balances_by_location */
-        select l.id as "locationId", l.name as "locationName", p.id as "productId",
-               p.product_name as "productName", p.brand,
-               (select ps.segment from product_segments ps where ps.product_id = p.id order by ps.segment limit 1) as segment,
-               pp.pack_size_litres as "packSizeLitres", p.unit,
-               coalesce(sb.qty_units, 0) as "qtyUnits", sb.reorder_level as "reorderLevel",
-               count(*) over () as "totalCount"
-        from product_packs pp
-        join products p on p.id = pp.product_id and p.status = 'active'
-        join stock_locations l on l.id = ${loc}::uuid
-        left join stock_balances sb
-          on sb.location_id = l.id and sb.product_id = pp.product_id and sb.pack_size_litres = pp.pack_size_litres
-        where (${search}::text is null or regexp_replace(lower(coalesce(p.product_name,'')),${SEARCH_ALNUM_STRIP},'','g') ilike '%' || ${search} || '%')
-          and (${low} = false or (sb.reorder_level is not null and coalesce(sb.qty_units,0) < sb.reorder_level))
-        order by p.product_name, pp.pack_size_litres
-        limit ${pageSize} offset ${offset}
-      `
-    : await sql`
-        /* list_balances_all */
-        select l.id as "locationId", l.name as "locationName", p.id as "productId",
-               p.product_name as "productName", p.brand,
-               (select ps.segment from product_segments ps where ps.product_id = p.id order by ps.segment limit 1) as segment,
-               sb.pack_size_litres as "packSizeLitres", p.unit,
-               sb.qty_units as "qtyUnits", sb.reorder_level as "reorderLevel",
-               count(*) over () as "totalCount"
-        from stock_balances sb
-        join stock_locations l on l.id = sb.location_id
-        join products p on p.id = sb.product_id
-        where (${search}::text is null or regexp_replace(lower(coalesce(p.product_name,'')),${SEARCH_ALNUM_STRIP},'','g') ilike '%' || ${search} || '%')
-          and (${low} = false or (sb.reorder_level is not null and sb.qty_units < sb.reorder_level))
-        order by l.name, p.product_name, sb.pack_size_litres
-        limit ${pageSize} offset ${offset}
-      `;
-  const total = rows.length > 0 ? num(rows[0].totalCount) : 0;
-  return { rows: rows.map(mapBalanceRow), total, page, pageSize };
+  const run = (offset: number, limit: number) =>
+    loc
+      ? sql`
+          /* list_balances_by_location */
+          select l.id as "locationId", l.name as "locationName", p.id as "productId",
+                 p.product_name as "productName", p.brand,
+                 (select ps.segment from product_segments ps where ps.product_id = p.id order by ps.segment limit 1) as segment,
+                 pp.pack_size_litres as "packSizeLitres", p.unit,
+                 coalesce(sb.qty_units, 0) as "qtyUnits", sb.reorder_level as "reorderLevel",
+                 count(*) over () as "totalCount"
+          from product_packs pp
+          join products p on p.id = pp.product_id and p.status = 'active'
+          join stock_locations l on l.id = ${loc}::uuid
+          left join stock_balances sb
+            on sb.location_id = l.id and sb.product_id = pp.product_id and sb.pack_size_litres = pp.pack_size_litres
+          where (${search}::text is null or regexp_replace(lower(coalesce(p.product_name,'')),${SEARCH_ALNUM_STRIP},'','g') ilike '%' || ${search} || '%')
+            and (
+              ${status} = 'all'
+              or (${status} = 'in_stock' and coalesce(sb.qty_units,0) > 0)
+              or (${status} = 'low' and coalesce(sb.qty_units,0) > 0 and sb.reorder_level is not null and coalesce(sb.qty_units,0) < sb.reorder_level)
+              or (${status} = 'out' and coalesce(sb.qty_units,0) <= 0)
+            )
+            and (${low} = false or (sb.reorder_level is not null and coalesce(sb.qty_units,0) < sb.reorder_level))
+          order by p.product_name, pp.pack_size_litres
+          limit ${limit} offset ${offset}
+        `
+      : sql`
+          /* list_balances_all */
+          select l.id as "locationId", l.name as "locationName", p.id as "productId",
+                 p.product_name as "productName", p.brand,
+                 (select ps.segment from product_segments ps where ps.product_id = p.id order by ps.segment limit 1) as segment,
+                 sb.pack_size_litres as "packSizeLitres", p.unit,
+                 sb.qty_units as "qtyUnits", sb.reorder_level as "reorderLevel",
+                 count(*) over () as "totalCount"
+          from stock_balances sb
+          join stock_locations l on l.id = sb.location_id
+          join products p on p.id = sb.product_id
+          where (${search}::text is null or regexp_replace(lower(coalesce(p.product_name,'')),${SEARCH_ALNUM_STRIP},'','g') ilike '%' || ${search} || '%')
+            and (
+              ${status} = 'all'
+              or (${status} = 'in_stock' and coalesce(sb.qty_units,0) > 0)
+              or (${status} = 'low' and coalesce(sb.qty_units,0) > 0 and sb.reorder_level is not null and coalesce(sb.qty_units,0) < sb.reorder_level)
+              or (${status} = 'out' and coalesce(sb.qty_units,0) <= 0)
+            )
+            and (${low} = false or (sb.reorder_level is not null and sb.qty_units < sb.reorder_level))
+          order by l.name, p.product_name, sb.pack_size_litres
+          limit ${limit} offset ${offset}
+        `;
+  return pagedWithWindowCount(page, pageSize, run, mapBalanceRow);
 }
 
 /** Headline KPIs for the Balances tab (scoped to the godown filter):
@@ -427,8 +482,7 @@ export async function listMovements(
   const kind = f.kind?.trim() || null;
   const pageSize = Math.min(100, Math.max(1, f.pageSize ?? 30));
   const page = Math.max(1, f.page ?? 1);
-  const offset = (page - 1) * pageSize;
-  const rows = await sql`
+  const run = (offset: number, limit: number) => sql`
     /* list_stock_movements */
     select m.id, m.kind, m.qty_units as "qtyUnits", m.litres, m.pack_size_litres as "packSizeLitres",
            m.ref_type as "refType", m.ref_id as "refId", m.note, m.moved_at as "movedAt",
@@ -441,28 +495,22 @@ export async function listMovements(
       and (${prod}::uuid is null or m.product_id = ${prod}::uuid)
       and (${kind}::text is null or m.kind = ${kind})
     order by m.moved_at desc, m.created_at desc
-    limit ${pageSize} offset ${offset}
+    limit ${limit} offset ${offset}
   `;
-  const total = rows.length > 0 ? num(rows[0].totalCount) : 0;
-  return {
-    rows: rows.map((r) => ({
-      id: str(r.id),
-      kind: str(r.kind) as MovementKind,
-      qtyUnits: num(r.qtyUnits),
-      litres: num(r.litres),
-      packSizeLitres: num(r.packSizeLitres),
-      productName: str(r.productName),
-      brand: r.brand == null ? null : str(r.brand),
-      locationName: str(r.locationName),
-      refType: r.refType == null ? null : str(r.refType),
-      refId: r.refId == null ? null : str(r.refId),
-      note: r.note == null ? null : str(r.note),
-      movedAt: str(r.movedAt),
-    })),
-    total,
-    page,
-    pageSize,
-  };
+  return pagedWithWindowCount(page, pageSize, run, (r) => ({
+    id: str(r.id),
+    kind: str(r.kind) as MovementKind,
+    qtyUnits: num(r.qtyUnits),
+    litres: num(r.litres),
+    packSizeLitres: num(r.packSizeLitres),
+    productName: str(r.productName),
+    brand: r.brand == null ? null : str(r.brand),
+    locationName: str(r.locationName),
+    refType: r.refType == null ? null : str(r.refType),
+    refId: r.refId == null ? null : str(r.refId),
+    note: r.note == null ? null : str(r.note),
+    movedAt: str(r.movedAt),
+  }));
 }
 
 interface DocListFilter { locationId?: string | null; page?: number | null; pageSize?: number | null }
@@ -475,8 +523,8 @@ function pageOf(f: DocListFilter) {
 /** Posted GRN documents (the GRN tab). */
 export async function listGrns(sql: SqlClient, f: DocListFilter) {
   const loc = f.locationId?.trim() || null;
-  const { pageSize, page, offset } = pageOf(f);
-  const rows = await sql`
+  const { pageSize, page } = pageOf(f);
+  const run = (offset: number, limit: number) => sql`
     /* list_grns */
     select g.id, g.grn_number as "grnNumber", g.received_date as "receivedDate", g.supplier_name as "supplierName",
            g.supplier_invoice_no as "supplierInvoiceNo", g.location_id as "locationId", l.name as "locationName",
@@ -486,23 +534,20 @@ export async function listGrns(sql: SqlClient, f: DocListFilter) {
     from goods_receipts g join stock_locations l on l.id = g.location_id
     where (${loc}::uuid is null or g.location_id = ${loc}::uuid)
     order by g.created_at desc
-    limit ${pageSize} offset ${offset}
+    limit ${limit} offset ${offset}
   `;
-  return {
-    rows: rows.map((r) => ({
-      id: str(r.id), docNumber: str(r.grnNumber), date: str(r.receivedDate),
-      party: str(r.supplierName), reference: r.supplierInvoiceNo == null ? null : str(r.supplierInvoiceNo),
-      locationId: str(r.locationId), locationName: str(r.locationName), value: num(r.totalValue), lineCount: num(r.lineCount), status: str(r.status),
-    })),
-    total: rows.length > 0 ? num(rows[0].totalCount) : 0, page, pageSize,
-  };
+  return pagedWithWindowCount(page, pageSize, run, (r) => ({
+    id: str(r.id), docNumber: str(r.grnNumber), date: str(r.receivedDate),
+    party: str(r.supplierName), reference: r.supplierInvoiceNo == null ? null : str(r.supplierInvoiceNo),
+    locationId: str(r.locationId), locationName: str(r.locationName), value: num(r.totalValue), lineCount: num(r.lineCount), status: str(r.status),
+  }));
 }
 
 /** Posted transfer documents (the Transfers tab). */
 export async function listTransfers(sql: SqlClient, f: DocListFilter) {
   const loc = f.locationId?.trim() || null;
-  const { pageSize, page, offset } = pageOf(f);
-  const rows = await sql`
+  const { pageSize, page } = pageOf(f);
+  const run = (offset: number, limit: number) => sql`
     /* list_transfers */
     select t.id, t.transfer_number as "transferNumber", t.transfer_date as "transferDate",
            fl.name as "fromName", tl.name as "toName", t.status,
@@ -518,23 +563,20 @@ export async function listTransfers(sql: SqlClient, f: DocListFilter) {
     join stock_locations tl on tl.id = t.to_location_id
     where (${loc}::uuid is null or t.from_location_id = ${loc}::uuid or t.to_location_id = ${loc}::uuid)
     order by t.created_at desc
-    limit ${pageSize} offset ${offset}
+    limit ${limit} offset ${offset}
   `;
-  return {
-    rows: rows.map((r) => ({
-      id: str(r.id), docNumber: str(r.transferNumber), date: str(r.transferDate),
-      route: `${str(r.fromName)} → ${str(r.toName)}`, lineCount: num(r.lineCount), status: str(r.status),
-      value: num(r.value),
-    })),
-    total: rows.length > 0 ? num(rows[0].totalCount) : 0, page, pageSize,
-  };
+  return pagedWithWindowCount(page, pageSize, run, (r) => ({
+    id: str(r.id), docNumber: str(r.transferNumber), date: str(r.transferDate),
+    route: `${str(r.fromName)} → ${str(r.toName)}`, lineCount: num(r.lineCount), status: str(r.status),
+    value: num(r.value),
+  }));
 }
 
 /** Posted adjustment documents (the Adjustments tab). */
 export async function listAdjustments(sql: SqlClient, f: DocListFilter) {
   const loc = f.locationId?.trim() || null;
-  const { pageSize, page, offset } = pageOf(f);
-  const rows = await sql`
+  const { pageSize, page } = pageOf(f);
+  const run = (offset: number, limit: number) => sql`
     /* list_adjustments */
     select a.id, a.adjustment_number as "adjustmentNumber", a.adjustment_date as "adjustmentDate", a.reason, a.note,
            l.name as "locationName",
@@ -543,16 +585,13 @@ export async function listAdjustments(sql: SqlClient, f: DocListFilter) {
     from stock_adjustments a join stock_locations l on l.id = a.location_id
     where (${loc}::uuid is null or a.location_id = ${loc}::uuid)
     order by a.created_at desc
-    limit ${pageSize} offset ${offset}
+    limit ${limit} offset ${offset}
   `;
-  return {
-    rows: rows.map((r) => ({
-      id: str(r.id), docNumber: str(r.adjustmentNumber), date: str(r.adjustmentDate),
-      reason: str(r.reason), note: r.note == null ? null : str(r.note),
-      locationName: str(r.locationName), lineCount: num(r.lineCount),
-    })),
-    total: rows.length > 0 ? num(rows[0].totalCount) : 0, page, pageSize,
-  };
+  return pagedWithWindowCount(page, pageSize, run, (r) => ({
+    id: str(r.id), docNumber: str(r.adjustmentNumber), date: str(r.adjustmentDate),
+    reason: str(r.reason), note: r.note == null ? null : str(r.note),
+    locationName: str(r.locationName), lineCount: num(r.lineCount),
+  }));
 }
 
 /** Synthetic document code for an opening-stock entry (no header table). */
@@ -570,8 +609,8 @@ function openingDocNumber(openingDate: string): string {
  *  submissions that share a millisecond can never collapse into one drawer. */
 export async function listOpenings(sql: SqlClient, f: DocListFilter) {
   const loc = f.locationId?.trim() || null;
-  const { pageSize, page, offset } = pageOf(f);
-  const rows = await sql`
+  const { pageSize, page } = pageOf(f);
+  const run = (offset: number, limit: number) => sql`
     /* list_openings */
     select o.location_id as "locationId", l.name as "locationName",
            o.opening_date as "openingDate", o.created_at::text as "createdAt",
@@ -581,17 +620,14 @@ export async function listOpenings(sql: SqlClient, f: DocListFilter) {
     where (${loc}::uuid is null or o.location_id = ${loc}::uuid)
     group by o.location_id, l.name, o.opening_date, o.created_at
     order by o.created_at desc
-    limit ${pageSize} offset ${offset}
+    limit ${limit} offset ${offset}
   `;
-  return {
-    rows: rows.map((r) => ({
-      id: `${str(r.locationId)}__${str(r.createdAt)}`,
-      docNumber: openingDocNumber(str(r.openingDate)),
-      date: str(r.openingDate), locationId: str(r.locationId), locationName: str(r.locationName),
-      value: num(r.totalValue), lineCount: num(r.lineCount),
-    })),
-    total: rows.length > 0 ? num(rows[0].totalCount) : 0, page, pageSize,
-  };
+  return pagedWithWindowCount(page, pageSize, run, (r) => ({
+    id: `${str(r.locationId)}__${str(r.createdAt)}`,
+    docNumber: openingDocNumber(str(r.openingDate)),
+    date: str(r.openingDate), locationId: str(r.locationId), locationName: str(r.locationName),
+    value: num(r.totalValue), lineCount: num(r.lineCount),
+  }));
 }
 
 // ── Single-document detail (row-click drawers) ──
@@ -685,13 +721,33 @@ export async function getGrnGroupByInvoice(sql: SqlClient, f: { locationId: stri
  *  soonest first, within an optional window + godown filter. Balances are per-SKU
  *  (not per-batch), so each row shows the received batch nearing expiry plus the
  *  SKU's current on-hand at that godown, so staff can push the oldest stock first. */
+/** One near-expiry lot row (shared by the home preview and the paged full view). */
+function mapNearExpiryRow(r: Record<string, unknown>) {
+  return {
+    id: str(r.id), productName: str(r.productName), packSizeLitres: num(r.packSizeLitres), unit: stockUnit(r.unit),
+    brand: r.brand == null ? null : str(r.brand), batchNumber: r.batchNumber == null ? null : str(r.batchNumber),
+    expiryDate: str(r.expiryDate), rate: r.rate == null ? null : num(r.rate), qtyUnits: num(r.qtyUnits),
+    rackNo: r.rackNo == null ? null : str(r.rackNo), shelfNo: r.shelfNo == null ? null : str(r.shelfNo), binNo: r.binNo == null ? null : str(r.binNo),
+    grnNumber: str(r.grnNumber), receivedDate: str(r.receivedDate), supplierName: str(r.supplierName),
+    locationId: str(r.locationId), locationName: str(r.locationName),
+    daysToExpiry: num(r.daysToExpiry), onHandQty: num(r.onHandQty),
+  };
+}
+
+/** Near-expiry lots (soonest first). Returns the house `{ rows, total, page,
+ *  pageSize }` shape so the full view can drive the shared DataTable; the home
+ *  preview (no page param) gets the first `pageSize` (default 500 = effectively
+ *  all) and reads `rows`. Optional `search` matches the product name. */
 export async function listNearExpiry(
   sql: SqlClient,
-  f: { locationId?: string | null; withinDays?: number | null },
+  f: { locationId?: string | null; withinDays?: number | null; search?: string | null; page?: number | null; pageSize?: number | null },
 ) {
   const locationId = f.locationId?.trim() || null;
   const withinDays = f.withinDays != null && f.withinDays > 0 ? Math.floor(f.withinDays) : null;
-  const rows = await sql`
+  const search = searchKey(f.search) || null;
+  const pageSize = Math.min(500, Math.max(1, f.pageSize ?? 500));
+  const page = Math.max(1, f.page ?? 1);
+  const run = (offset: number, limit: number) => sql`
     /* list_near_expiry */
     select sl.id, p.product_name as "productName", sl.pack_size_litres as "packSizeLitres", p.unit, sl.brand,
            sl.batch_number as "batchNumber", sl.expiry_date as "expiryDate", sl.rate, sl.qty_units as "qtyUnits",
@@ -701,7 +757,8 @@ export async function listNearExpiry(
            coalesce(g.supplier_name, 'Opening stock') as "supplierName",
            sl.location_id as "locationId", l.name as "locationName",
            (sl.expiry_date - (now() at time zone 'Asia/Kolkata')::date) as "daysToExpiry",
-           sl.qty_units as "onHandQty"
+           sl.qty_units as "onHandQty",
+           count(*) over () as "totalCount"
     from stock_lots sl
     join stock_locations l on l.id = sl.location_id
     join products p on p.id = sl.product_id
@@ -709,18 +766,11 @@ export async function listNearExpiry(
     where sl.expiry_date is not null and sl.qty_units > 0
       and (${locationId}::uuid is null or sl.location_id = ${locationId}::uuid)
       and (${withinDays}::int is null or sl.expiry_date <= (now() at time zone 'Asia/Kolkata')::date + ${withinDays}::int)
+      and (${search}::text is null or regexp_replace(lower(coalesce(p.product_name,'')),${SEARCH_ALNUM_STRIP},'','g') ilike '%' || ${search} || '%')
     order by sl.expiry_date asc, p.product_name asc
-    limit 500
+    limit ${limit} offset ${offset}
   `;
-  return rows.map((r) => ({
-    id: str(r.id), productName: str(r.productName), packSizeLitres: num(r.packSizeLitres), unit: stockUnit(r.unit),
-    brand: r.brand == null ? null : str(r.brand), batchNumber: r.batchNumber == null ? null : str(r.batchNumber),
-    expiryDate: str(r.expiryDate), rate: r.rate == null ? null : num(r.rate), qtyUnits: num(r.qtyUnits),
-    rackNo: r.rackNo == null ? null : str(r.rackNo), shelfNo: r.shelfNo == null ? null : str(r.shelfNo), binNo: r.binNo == null ? null : str(r.binNo),
-    grnNumber: str(r.grnNumber), receivedDate: str(r.receivedDate), supplierName: str(r.supplierName),
-    locationId: str(r.locationId), locationName: str(r.locationName),
-    daysToExpiry: num(r.daysToExpiry), onHandQty: num(r.onHandQty),
-  }));
+  return pagedWithWindowCount(page, pageSize, run, mapNearExpiryRow);
 }
 
 /** Stock lookup for one product: on-hand per godown, received batches (with

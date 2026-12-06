@@ -25,7 +25,7 @@ const base = {
   collectors: [], collectedBy: "", onCollectedBy: vi.fn(),
   collectionDate: undefined, dateOpen: false, setDateOpen: vi.fn(), onDate: vi.fn(),
   customerId: "", customerName: null, onClearCustomer: vi.fn(),
-  hasFilters: false, onClear: vi.fn(), total: 7, isLoading: false,
+  hasFilters: false, onClear: vi.fn(),
 };
 
 describe("CollectionsFilterBar", () => {
@@ -40,11 +40,6 @@ describe("CollectionsFilterBar", () => {
     expect(p.onStatus).toHaveBeenCalledWith("pending");
     expect(p.onCollectedBy).toHaveBeenCalledWith("u9");
     expect(p.onDate).toHaveBeenCalled();
-  });
-
-  it("shows the result count", () => {
-    render(<CollectionsFilterBar {...base} />);
-    expect(screen.getByText("7 results")).toBeInTheDocument();
   });
 
   it("shows a Clear button only when filters are active", () => {

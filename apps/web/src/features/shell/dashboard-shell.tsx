@@ -2,10 +2,12 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { Menu } from "lucide-react";
-import type { DashboardRole, NavKey } from "./dashboard-nav";
+import { type Crumb, type DashboardRole, deriveCrumbs, type NavKey } from "./dashboard-nav";
+import { Breadcrumbs } from "./breadcrumbs";
 import { ConnectivityBanner } from "./connectivity-banner";
 import { SidebarNav } from "./sidebar-nav";
-import { SettingsAvatar } from "./settings-avatar";
+import { SettingsButton } from "./settings-button";
+import { AlertsBell } from "./alerts-bell";
 import { SoundNotifier } from "./sound-notifier";
 
 /**
@@ -19,12 +21,6 @@ import { SoundNotifier } from "./sound-notifier";
  * a backdrop, a close button, and auto-close on navigation), so the content gets
  * the full width on phones, folds and iPad portrait.
  */
-
-const ROLE_INITIALS: Record<DashboardRole, string> = {
-  SUPER_ADMIN: "SA",
-  MANAGER: "MG",
-  ACCOUNTANT: "AC",
-};
 
 /** Where the brand click sends each role — the role-neutral home. */
 const ROLE_HOME: Record<DashboardRole, string> = {
@@ -41,6 +37,18 @@ interface DashboardShellProps {
   readonly active?: NavKey;
   /** Override the <main> className when a page needs a non-standard content layout. */
   readonly contentClassName?: string;
+  /**
+   * The current entity label for a DETAIL page (e.g. an order code, a customer's
+   * legal name), appended as the last, non-link crumb after the nav item. Ignored
+   * when `crumbs` is given.
+   */
+  readonly crumb?: string;
+  /**
+   * An explicit breadcrumb trail, overriding the nav-derived one. Use for pages
+   * NOT in the sidebar (Settings, Setup, …) where there is no `active` key to
+   * derive from. The last crumb is the current page.
+   */
+  readonly crumbs?: readonly Crumb[];
   readonly children: ReactNode;
 }
 
@@ -48,9 +56,12 @@ export function DashboardShell({
   role,
   active,
   contentClassName = DEFAULT_CONTENT_CLASS,
+  crumb,
+  crumbs,
   children,
 }: DashboardShellProps) {
-  const initials = ROLE_INITIALS[role];
+  // Explicit trail wins; otherwise derive it from the nav position (null = home / no trail).
+  const trail = crumbs ?? deriveCrumbs(role, active, crumb);
   const [drawerOpen, setDrawerOpen] = useState(false);
   // The drawer closes on link tap (SidebarNav onClose), the close button, and the
   // backdrop; body scroll is locked while it's open.
@@ -97,7 +108,9 @@ export function DashboardShell({
         <div className="flex items-center gap-3">
           {/* App-wide audio alerts for new orders / collections (client island). */}
           <SoundNotifier />
-          <SettingsAvatar initials={initials} />
+          {/* Open-alerts bell (client island) — replaces the old sidebar Alerts row. */}
+          <AlertsBell role={role} />
+          <SettingsButton />
         </div>
       </header>
 
@@ -120,7 +133,10 @@ export function DashboardShell({
 
         {/* ── Main ── */}
         <div className="flex min-w-0 flex-1 flex-col">
-          <main className={contentClassName}>{children}</main>
+          <main className={contentClassName}>
+            {trail && trail.length > 0 ? <Breadcrumbs crumbs={trail} /> : null}
+            {children}
+          </main>
         </div>
       </div>
     </div>

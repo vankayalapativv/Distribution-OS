@@ -1,19 +1,13 @@
 import { type ReactNode } from "react";
 
-export interface Crumb {
-  label: string;
-  href?: string;
-}
-
-/** Title + subtitle + optional right-aligned action, shared by page tops.
- *  Breadcrumbs were removed app-wide; `crumbs` is still accepted (so existing
- *  callers compile) but no longer rendered. */
+/** Title + subtitle + optional right-aligned action, shared by page tops. The
+ *  breadcrumb trail is owned centrally by <DashboardShell> (above this header),
+ *  not by PageHeader. */
 export function PageHeader({
   title,
   subtitle,
   action,
 }: {
-  readonly crumbs?: Crumb[];
   readonly title: string;
   readonly subtitle?: ReactNode;
   readonly action?: ReactNode;

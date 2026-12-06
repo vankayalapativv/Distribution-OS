@@ -31,9 +31,8 @@ export function OrderDetailView({ order, role }: OrderDetailProps) {
   }).canGenerate;
 
   return (
-    <DashboardShell role={role} active="orders">
+    <DashboardShell role={role} active="orders" crumb={order.orderCode}>
       <PageHeader
-        crumbs={[{ label: "Management" }, { label: "Orders", href: "/orders" }, { label: order.orderCode }]}
         title={order.orderCode}
         action={canCreateInvoice ? (
           <Button onClick={() => router.push(`/invoices/new?orderId=${order.id}`)}>

@@ -40,7 +40,7 @@ export function LogisticsTable({
   const cfg = VIEW_CONFIG[view];
   const queryClient = useQueryClient();
 
-  const { table, total, pageCount, pageSize, showSkeleton, isFetching, error } = usePagedTable<LogisticsRow>({
+  const { table, pageCount, pageSize, showSkeleton, isFetching, error } = usePagedTable<LogisticsRow>({
     actionConfig,
     queryKey: cfg.rowsKey,
     path: cfg.path,
@@ -78,7 +78,7 @@ export function LogisticsTable({
         view={view} setView={setView} qInput={qInput} setQInput={setQInput}
         dateRange={dateRange} setDateRange={setDateRange} onClear={clear}
         onRefresh={() => void queryClient.refetchQueries({ queryKey: [cfg.rowsKey] })}
-        isFetching={isFetching} isLoading={showSkeleton} total={total}
+        isFetching={isFetching}
       />
       {error && <div className="rounded-md border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700">{error.message}</div>}
       <DataTable

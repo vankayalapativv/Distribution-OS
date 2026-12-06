@@ -40,19 +40,19 @@ export function CatalogueTable({
 
       <div className="flex flex-wrap items-center gap-2.5">
         <Input
-          className="h-9 w-72 bg-white"
+          className="h-9 w-[320px] max-w-full bg-white"
           placeholder="Search by name, brand, or code…"
           value={t.search}
           onChange={(e) => t.setSearch(e.target.value)}
         />
-        {t.brandFilterable && (
-          <BrandFilterSelect brand={t.brand} onChange={t.setBrand} options={t.brandOptions} />
-        )}
-        {canManage && (
-          <div className="ml-auto">
+        <div className="ml-auto flex items-center gap-2.5">
+          {t.brandFilterable && (
+            <BrandFilterSelect brand={t.brand} onChange={t.setBrand} options={t.brandOptions} />
+          )}
+          {canManage && (
             <ProductsImportControl actionConfig={actionConfig} brandOptions={t.brandOptions} />
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       {t.error && (

@@ -16,7 +16,6 @@ export default function Loading() {
   return (
     <DashboardShell role="SUPER_ADMIN" active="reassign">
       <PageHeader
-        crumbs={[{ label: "Configure" }, { label: "Reassign Customers" }]}
         title="Reassign Customers"
         subtitle="Browse customers, see who owns each, and move a customer — and all of their history — to another sales executive."
       />

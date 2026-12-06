@@ -42,7 +42,7 @@ const opts = { actors: [{ id: "u1", name: "Asha" }], entityTypes: ["customer"], 
 describe("AuditLogsFilters", () => {
   it("wires search, person, both selects and the calendar", () => {
     const f = state();
-    render(<AuditLogsFilters f={f} opts={opts} isLoading={false} total={3} />);
+    render(<AuditLogsFilters f={f} opts={opts} />);
     fireEvent.change(screen.getByPlaceholderText(/Search summary/), { target: { value: "z" } });
     expect(f.setSearch).toHaveBeenCalledWith("z");
     // items[1] is the first real actor (index 0 is the injected "All people").
@@ -54,26 +54,23 @@ describe("AuditLogsFilters", () => {
     expect(f.setAction).toHaveBeenCalledWith("picked");
     fireEvent.click(screen.getByText("cal"));
     expect(f.setDateRange).toHaveBeenCalled();
-    expect(screen.getByText("3 results")).toBeInTheDocument();
   });
 
   it("shows Clear only when filters are active", () => {
     const f = state({ hasFilters: true });
-    render(<AuditLogsFilters f={f} opts={opts} isLoading={false} total={1} />);
-    expect(screen.getByText("1 result")).toBeInTheDocument();
+    render(<AuditLogsFilters f={f} opts={opts} />);
     fireEvent.click(screen.getByRole("button", { name: "Clear" }));
     expect(f.reset).toHaveBeenCalled();
   });
 
-  it("hides Clear and shows Loading… with no options", () => {
-    render(<AuditLogsFilters f={state()} opts={undefined} isLoading={true} total={0} />);
+  it("hides Clear with no options", () => {
+    render(<AuditLogsFilters f={state()} opts={undefined} />);
     expect(screen.queryByRole("button", { name: "Clear" })).not.toBeInTheDocument();
-    expect(screen.getByText("Loading…")).toBeInTheDocument();
   });
 
   it("highlights the date label when a range is set", () => {
     const f = state({ dateRange: { from: new Date(2026, 6, 1), to: undefined }, dateLabel: "01 Jul 2026" });
-    render(<AuditLogsFilters f={f} opts={opts} isLoading={false} total={1} />);
+    render(<AuditLogsFilters f={f} opts={opts} />);
     expect(screen.getByText("01 Jul 2026").className).toContain("text-foreground");
   });
 });

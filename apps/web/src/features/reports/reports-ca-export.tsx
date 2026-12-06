@@ -3,7 +3,7 @@
 import { useMemo, useState, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
-  ArrowLeftRight, Ban, Check, ChevronLeft, Download, FileMinus, FileText, Info,
+  ArrowLeftRight, Ban, Check, Download, FileMinus, FileText, Info,
   LayoutGrid, Mail, MoreVertical, Store, Users,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -162,9 +162,9 @@ function buildSections(d: Gstr1Dataset): SectionCardData[] {
  *  (KPI tiles + per-section cards), with a one-click .xlsx download (built
  *  server-side in the official GSTN template) and an "Email to CA" action. */
 export function ReportsCaExportDetail({
-  actionConfig, onBack,
-}: Readonly<{ actionConfig: ActionConfig; onBack: () => void }>) {
-  const months = useMemo(monthOptions, []);
+  actionConfig,
+}: Readonly<{ actionConfig: ActionConfig }>) {
+  const months = useMemo(() => monthOptions(), []);
   // Default to the last completed month (index 1), falling back to the current one.
   const [month, setMonth] = useState(() => months[Math.min(1, months.length - 1)].value);
   const range = useMemo(() => monthRange(month), [month]);
@@ -220,10 +220,6 @@ export function ReportsCaExportDetail({
 
   return (
     <div className="flex flex-col gap-4">
-      <button type="button" onClick={onBack} className="-ml-1 inline-flex w-fit items-center gap-1 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground">
-        <ChevronLeft className="size-4" /> All reports
-      </button>
-
       {/* Action header */}
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-border bg-white p-5 shadow-sm">
         <div className="flex min-w-0 items-center gap-3.5">

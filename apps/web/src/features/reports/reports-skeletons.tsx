@@ -25,11 +25,23 @@ import {
 } from "./reports-catalog";
 import type { ReportKey } from "./reports-types";
 
-/** Card wrapper shared by a drilled-in report and its heading. */
-export function Section({ heading, children }: { readonly heading: string; readonly children: ReactNode }) {
+/** Card wrapper shared by a drilled-in report and its heading.
+ *  `action` renders right-aligned in the header (e.g. the download kebab). */
+export function Section({
+  heading,
+  children,
+  action,
+}: {
+  readonly heading: string;
+  readonly children: ReactNode;
+  readonly action?: ReactNode;
+}) {
   return (
     <section className="overflow-hidden rounded-xl border border-border bg-white shadow-sm">
-      <h3 className="border-b border-border px-5 py-3 text-sm font-semibold text-foreground">{heading}</h3>
+      <div className="flex items-center justify-between gap-2 border-b border-border px-5 py-3">
+        <h3 className="text-sm font-semibold text-foreground">{heading}</h3>
+        {action}
+      </div>
       <div className="overflow-x-auto">{children}</div>
     </section>
   );

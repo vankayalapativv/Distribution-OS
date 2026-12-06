@@ -32,8 +32,7 @@ vi.mock("@/components/data-table/data-table", () => ({
   DataTable: ({ empty }: any) => <div data-testid="table">{empty}</div>,
 }));
 vi.mock("./audit-logs-filters", () => ({
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  AuditLogsFilters: ({ total }: any) => <div>filters:{total}</div>,
+  AuditLogsFilters: () => <div>filters</div>,
 }));
 vi.mock("./use-audit-filters", () => ({
   AUDIT_SORT: [{ id: "createdAt", desc: true }],
@@ -52,7 +51,7 @@ describe("AuditLogsList", () => {
   it("wires the paged table to the audit endpoint and shows the event count", () => {
     render(<AuditLogsList actionConfig={config} />);
     expect(screen.getByText("7 events")).toBeInTheDocument();
-    expect(screen.getByText("filters:7")).toBeInTheDocument();
+    expect(screen.getByText("filters")).toBeInTheDocument();
     const cfg = usePagedTable.mock.calls.at(-1)![0];
     expect(cfg.path).toBe("/audit-logs/paged");
     expect(cfg.rowsKey).toBe("auditLogs");

@@ -107,13 +107,18 @@ export async function fetchOnHand(
   return map;
 }
 
+/** On-hand availability filter — mirrors the API's StockStatus. */
+export type StockStatus = "all" | "in_stock" | "low" | "out";
+
 export async function fetchBalances(
   cfg: ActionConfig,
-  f: { locationId?: string; search?: string; lowOnly?: boolean; page: number; pageSize: number },
+  f: { locationId?: string; search?: string; status?: StockStatus; lowOnly?: boolean; page: number; pageSize: number },
 ): Promise<Paged<BalanceRow>> {
   const sp = new URLSearchParams();
   if (f.locationId) sp.set("locationId", f.locationId);
   if (f.search) sp.set("search", f.search);
+  if (f.status && f.status !== "all") sp.set("status", f.status);
+  // Legacy below-reorder filter (incl. zero-qty) used by the Low-stock KPI dialog.
   if (f.lowOnly) sp.set("lowOnly", "1");
   sp.set("page", String(f.page));
   sp.set("pageSize", String(f.pageSize));

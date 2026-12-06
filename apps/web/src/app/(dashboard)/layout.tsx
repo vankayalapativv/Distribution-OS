@@ -22,11 +22,8 @@ export const dynamic = "force-dynamic";
  */
 export default async function DashboardLayout({
   children,
-  modal,
 }: {
   readonly children: ReactNode;
-  /** Parallel slot for the intercepted Settings dialog (see @modal). */
-  readonly modal: ReactNode;
 }) {
   const auth = await requireSessionRole(); // keep the login redirect at the layout level
 
@@ -69,7 +66,6 @@ export default async function DashboardLayout({
       {/* Routes internal links inside Leaflet map popups through the SPA router. */}
       <PopupLinkRouter />
       {children}
-      {modal}
     </BillingGuardV2>
   );
 }

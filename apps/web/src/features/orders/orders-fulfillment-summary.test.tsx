@@ -32,8 +32,17 @@ afterEach(() => {
 });
 
 describe("OrdersFulfillmentSummary", () => {
-  it("renders nothing before the summary loads", () => {
-    mockQuery(undefined);
+  it("shows a context-aware shimmer while the summary is loading", () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    useQuery.mockImplementation((o: any) => { o.queryFn(); return { data: undefined, isLoading: true }; });
+    const { container } = render(<OrdersFulfillmentSummary actionConfig={cfg} active="" onSelect={() => {}} />);
+    // Shimmer placeholders stand in for the tiles (no real counts shown yet).
+    expect(container.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(0);
+    expect(screen.queryByText("Ordered")).not.toBeInTheDocument();
+  });
+
+  it("renders nothing once the query settles with no data (error / empty)", () => {
+    mockQuery(undefined); // { data: undefined }, isLoading falsy
     const { container } = render(<OrdersFulfillmentSummary actionConfig={cfg} active="" onSelect={() => {}} />);
     expect(container).toBeEmptyDOMElement();
   });

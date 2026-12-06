@@ -23,6 +23,8 @@ import {
   listAvailableLots,
   listAvailableStock,
   listBalances,
+  STOCK_STATUSES,
+  type StockStatus,
   listGrns,
   listInvoiceStockActivity,
   listStockActivity,
@@ -136,9 +138,16 @@ export const stockRoutes = new Hono<ApiEnv>()
   // ── Balances (the Balances tab) ──
   .get("/balances", async (c) => {
     requireRole(c, [...OFFICE]);
+    const statusParam = c.req.query("status");
+    const status: StockStatus | undefined =
+      statusParam && (STOCK_STATUSES as readonly string[]).includes(statusParam)
+        ? (statusParam as StockStatus)
+        : undefined;
     const result = await listBalances(getSqlClient(c), {
       locationId: c.req.query("locationId") ?? null,
       search: c.req.query("search") ?? null,
+      status,
+      // Back-compat for any caller still sending the legacy flag.
       lowOnly: c.req.query("lowOnly") === "1",
       page: numOrNull(c.req.query("page")),
       pageSize: numOrNull(c.req.query("pageSize")),
@@ -198,11 +207,14 @@ export const stockRoutes = new Hono<ApiEnv>()
   // godown + within-days filter). Office roles.
   .get("/near-expiry", async (c) => {
     requireRole(c, [...OFFICE]);
-    const rows = await listNearExpiry(getSqlClient(c), {
+    const result = await listNearExpiry(getSqlClient(c), {
       locationId: c.req.query("locationId") ?? null,
       withinDays: numOrNull(c.req.query("withinDays")),
+      search: c.req.query("search") ?? null,
+      page: numOrNull(c.req.query("page")),
+      pageSize: numOrNull(c.req.query("pageSize")),
     });
-    return c.json(success(c, { rows }));
+    return c.json(success(c, result));
   })
 
   // ── Per-godown on-hand breakdown (stat-card drill-downs) ──

@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { apiGet, type ActionConfig } from "@/lib/api-client";
 import { GROUPS, type FulfillmentSummary } from "./order-fulfillment-summary-groups";
 import { FulfillmentTile } from "./order-fulfillment-tile";
+import { OrdersFulfillmentSummarySkeleton } from "./orders-fulfillment-summary-skeleton";
 
 /** Order fulfillment breakdown for the Orders page. Grouped (In progress →
  *  Completed → Returns → Cancelled), stage-tinted, zero-count stages hidden.
@@ -23,7 +24,9 @@ export function OrdersFulfillmentSummary({
     queryFn: () => apiGet<{ summary: FulfillmentSummary }>(actionConfig, "/orders/fulfillment-summary"),
   });
   const s = q.data?.summary;
-  if (!s) return null;
+  // Initial load (no data yet) → context-aware shimmer; keep real tiles on
+  // background refetch (s stays defined). Error / no data → render nothing.
+  if (!s) return q.isLoading ? <OrdersFulfillmentSummarySkeleton /> : null;
 
   // Drop zero-count stages, then drop any group left with no stages.
   const groups = GROUPS.map((g) => ({

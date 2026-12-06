@@ -19,7 +19,6 @@ export function OrdersListHeader({
 }) {
   return (
     <PageHeader
-      crumbs={[{ label: "Management" }, { label: "Orders" }]}
       title="Orders"
       subtitle={isLoading ? "Loading…" : `${total} order${plural(total)} in your organisation`}
       action={canCreate ? <Button onClick={onNewOrder}>+ New Order</Button> : undefined}

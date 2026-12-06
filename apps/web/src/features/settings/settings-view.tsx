@@ -1,7 +1,6 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
 import {
   Building2,
   CalendarClock,
@@ -12,11 +11,12 @@ import {
   Search,
   SlidersHorizontal,
   User,
-  X,
   type LucideIcon,
 } from "lucide-react";
 import type { ActionConfig } from "@/lib/api-client";
 import { searchKey, searchMatch } from "@/lib/search";
+import { useUrlState } from "@/lib/use-url-state";
+import { DashboardShell } from "@/features/shell/dashboard-shell";
 import { BillingCardV2 } from "@/features/billing/billing-card-v2";
 import { SubscriptionInvoicesList } from "@/features/billing/subscription-invoices-list";
 import type { BillingAccessV2, BillingChargeV2 } from "@/features/billing/billing-v2-api";
@@ -30,7 +30,7 @@ import { DuesPanel } from "./settings-dues";
 
 type SectionKey = "account" | "security" | "company" | "billing" | "rules" | "dues" | "mcp";
 
-interface SettingsDialogProps {
+interface SettingsViewProps {
   readonly role: SettingsRole;
   readonly profile: UserProfile;
   readonly systemSettings: SystemSettings | null;
@@ -38,14 +38,17 @@ interface SettingsDialogProps {
   readonly billingAccess?: BillingAccessV2 | null;
   readonly billingCharges?: BillingChargeV2[];
   readonly checkoutReturn?: "success" | "failed" | null;
-  readonly initialTab?: string;
-  readonly closeHref: string;
-  /** "back" pops the intercepted /settings URL, revealing the page behind it;
-   *  "href" navigates to closeHref (used on a hard load with no history). */
-  readonly dismissMode?: "back" | "href";
 }
 
-export function SettingsDialog({
+/**
+ * The dedicated Settings page — the same two-pane UI the old modal used (left
+ * rail: search + section nav + Sign out; right: the active panel), now rendered
+ * as a real page inside <DashboardShell>. The active section is URL-backed
+ * (?tab=) so Back/Forward, refresh and sharing restore it; a billing payment
+ * return (?checkout=) forces the Billing section. There is no close control —
+ * users leave via the sidebar / breadcrumb / browser Back.
+ */
+export function SettingsView({
   role,
   profile,
   systemSettings,
@@ -53,11 +56,8 @@ export function SettingsDialog({
   billingAccess = null,
   billingCharges = [],
   checkoutReturn = null,
-  initialTab,
-  closeHref,
-  dismissMode = "href",
-}: SettingsDialogProps) {
-  const router = useRouter();
+}: SettingsViewProps) {
+  const url = useUrlState();
 
   const sections = useMemo(
     () =>
@@ -78,25 +78,23 @@ export function SettingsDialog({
   );
 
   const keys = sections.map((s) => s.key);
-  const preferred = (checkoutReturn ? "billing" : (initialTab as SectionKey)) ?? "account";
-  const [active, setActive] = useState<SectionKey>(keys.includes(preferred) ? preferred : "account");
+  // Active section is URL-backed (?tab=); a billing payment-return forces billing.
+  // Section switches use "replace" so they don't pile up in the Back history.
+  const tabParam = url.get("tab") as SectionKey;
+  const preferred = (checkoutReturn ? "billing" : tabParam) || "account";
+  const active: SectionKey = keys.includes(preferred) ? preferred : "account";
+  // Shallow URL write: switching sections must NOT re-run the server page (it would
+  // flash settings/loading.tsx on every click); the panel is chosen client-side.
+  const setActive = (key: SectionKey) => url.set({ tab: key }, "shallow");
   const [query, setQuery] = useState("");
 
   const nq = searchKey(query);
   const filtered = nq ? sections.filter((s) => searchMatch(s.label, nq)) : sections;
 
-  const close = () => (dismissMode === "back" ? router.back() : router.push(closeHref));
-
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4" onClick={close}
-      role="button" tabIndex={0} aria-label="Close"
-      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " " || e.key === "Escape") close(); }}>
+    <DashboardShell role={role} contentClassName="flex min-h-0 flex-1 flex-col gap-4 px-4 py-5 sm:px-6 sm:py-6 lg:px-8 lg:py-7">
       <div
-        className="flex h-[min(90vh,820px)] w-full max-w-[1120px] flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl sm:flex-row"
-        onClick={(e) => e.stopPropagation()}
-        onKeyDown={(e) => e.stopPropagation()}
-        role="dialog"
-        aria-modal="true"
+        className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-sm sm:flex-row"
         aria-label="Settings"
       >
         {/* Left rail */}
@@ -143,14 +141,6 @@ export function SettingsDialog({
 
         {/* Right panel */}
         <section className="relative min-w-0 flex-1 overflow-y-auto px-6 py-6 sm:px-8">
-          <button
-            onClick={close}
-            aria-label="Close settings"
-            className="absolute right-4 top-4 grid size-8 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-          >
-            <X size={16} />
-          </button>
-
           {active === "account" && <AccountPanel role={role} profile={profile} actionConfig={actionConfig} />}
           {active === "security" && <SecurityPanel />}
           {active === "company" && systemSettings && (
@@ -175,6 +165,6 @@ export function SettingsDialog({
           {active === "mcp" && <McpPanel actionConfig={actionConfig} />}
         </section>
       </div>
-    </div>
+    </DashboardShell>
   );
 }

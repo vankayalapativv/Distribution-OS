@@ -20,6 +20,15 @@ const TITLE: Record<EntryType, string> = {
   adjust: "Stock adjustment",
 };
 
+// Short current-crumb label per entry type — the full page name lives in TITLE;
+// the breadcrumb stays compact (Management › Stock Journal › Stock-in).
+const CRUMB: Record<EntryType, string> = {
+  in: "Stock-in",
+  opening: "Opening",
+  transfer: "Transfer",
+  adjust: "Adjustment",
+};
+
 const SUBTITLE: Record<EntryType, string> = {
   in: "Supplier delivery → stock in at a godown. Batch, expiry & shelf location are captured per line.",
   opening: "Seed the starting on-hand for a godown at go-live, with batch, expiry & shelf location.",
@@ -53,7 +62,7 @@ function StockEntryInner({ role, actionConfig, initialType }: Readonly<{ role: R
   }
 
   return (
-    <DashboardShell role={role} active="stock">
+    <DashboardShell role={role} active="stock" crumb={CRUMB[type]}>
       <PageHeader title={TITLE[type]} subtitle={SUBTITLE[type]} action={headerAction} />
       {body}
     </DashboardShell>

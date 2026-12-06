@@ -4,8 +4,9 @@ import { BRAND } from "@distribution-os/shared";
 import "./globals.css";
 import { cn } from "@/lib/utils";
 import { WebErrorReporter } from "@/components/web-error-reporter";
-import { getSessionRole } from "@/features/auth/auth-role";
+import { getSessionRole, isWebRole } from "@/features/auth/auth-role";
 import { PermissionsProvider } from "@/features/shell/permissions-context";
+import { RoleProvider } from "@/features/shell/role-context";
 import { SidebarCollapsedProvider } from "@/features/shell/sidebar-state";
 import { SIDEBAR_COLLAPSED_COOKIE } from "@/features/shell/sidebar-cookie";
 
@@ -25,6 +26,9 @@ export default async function RootLayout({
   // nav correct on first paint with no client fetch / no flash. getSessionRole
   // returns null (→ empty map) when not signed in; auth guards live in pages.
   const auth = await getSessionRole();
+  // Expose the viewer's web role to client islands (via RoleContext) so a route
+  // loading.tsx — which cannot fetch — renders the role-correct chrome with no flash.
+  const viewerRole = auth && isWebRole(auth.role) ? auth.role : null;
   const cookieStore = await cookies();
   const sidebarCollapsed = cookieStore.get(SIDEBAR_COLLAPSED_COOKIE)?.value === "1";
   return (
@@ -32,7 +36,9 @@ export default async function RootLayout({
       <body className="min-h-full flex flex-col">
         <WebErrorReporter />
         <PermissionsProvider value={auth?.permissions ?? {}}>
-          <SidebarCollapsedProvider initial={sidebarCollapsed}>{children}</SidebarCollapsedProvider>
+          <RoleProvider value={viewerRole}>
+            <SidebarCollapsedProvider initial={sidebarCollapsed}>{children}</SidebarCollapsedProvider>
+          </RoleProvider>
         </PermissionsProvider>
       </body>
     </html>

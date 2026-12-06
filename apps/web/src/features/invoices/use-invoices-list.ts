@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import type { SortingState } from "@tanstack/react-table";
@@ -28,6 +28,16 @@ export function useInvoicesList(actionConfig: ActionConfig) {
   // Deep-link: /invoices?customerId=…&customerName=… ("View all" from a customer).
   const customerName = useSearchParams().get("customerName");
 
+  // Live search: apply the typed query to the URL filter after a short debounce
+  // (shared behaviour with the other list pages — no Search button).
+  const setFilter = url.setFilter;
+  useEffect(() => {
+    const t = setTimeout(() => {
+      if (qInput.trim() !== applied) setFilter("q", qInput.trim());
+    }, 300);
+    return () => clearTimeout(t);
+  }, [qInput, applied, setFilter]);
+
   const columns = buildInvoiceColumns({
     onCancel: setCancelTarget,
     // Download is on every row: generated invoices render on demand client-side;
@@ -54,7 +64,6 @@ export function useInvoicesList(actionConfig: ActionConfig) {
 
   return {
     qInput, setQInput, applied,
-    applySearch: () => url.setFilter("q", qInput.trim()),
     clearSearch: () => { setQInput(""); url.setFilter("q", ""); },
     customerId, customerName, clearCustomer: () => url.setFilter("customerId", ""),
     createOpen, setCreateOpen,

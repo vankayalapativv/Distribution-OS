@@ -40,7 +40,7 @@ function AuditLogsInner({ actionConfig }: { readonly actionConfig: ActionConfig 
     <DashboardShell role="SUPER_ADMIN" active="audit-logs">
       <PageHeader title="Audit Logs" subtitle={isLoading ? "Loading…" : `${total} event${plural(total)}`} />
 
-      <AuditLogsFilters f={f} opts={filtersQ.data} isLoading={isLoading} total={total} />
+      <AuditLogsFilters f={f} opts={filtersQ.data} />
 
       {error && (
         <div className="rounded-md border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700">{error.message}</div>

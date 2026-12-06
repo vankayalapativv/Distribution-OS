@@ -9,7 +9,6 @@ import { LazyCalendar } from "@/components/ui/lazy-calendar";
 import { SearchSelect } from "@/components/ui/search-select";
 import { COLLECTION_STATUSES } from "./collections-list-logic";
 import type { Collector } from "./collections-types";
-import { plural } from "@/lib/format";
 
 interface Props {
   statusFilter: string;
@@ -28,15 +27,19 @@ interface Props {
   onClearCustomer: () => void;
   hasFilters: boolean;
   onClear: () => void;
-  total: number;
-  isLoading: boolean;
 }
 
 /** Collections list filter row — status / search / collector / date + chips. */
 export function CollectionsFilterBar(p: Readonly<Props>) {
   return (
     <div className="flex flex-wrap items-center gap-2.5">
-      <div className="w-[150px]">
+      <Input
+        value={p.search}
+        onChange={(e) => p.setSearch(e.target.value)}
+        placeholder="Search code or customer…"
+        className="h-9 w-[320px] max-w-full bg-white"
+      />
+      <div className="ml-auto w-[150px]">
         <SearchSelect
           items={COLLECTION_STATUSES}
           valueKey={p.statusFilter || "all"}
@@ -50,12 +53,6 @@ export function CollectionsFilterBar(p: Readonly<Props>) {
           contentClassName="w-[180px] p-0"
         />
       </div>
-      <Input
-        value={p.search}
-        onChange={(e) => p.setSearch(e.target.value)}
-        placeholder="Search code or customer…"
-        className="h-9 w-64 bg-white"
-      />
       <div className="w-[190px]">
         <SearchSelect
           items={[{ id: "", name: "All executives" }, ...p.collectors.map((c) => ({ id: c.id, name: c.name }))]}
@@ -88,9 +85,6 @@ export function CollectionsFilterBar(p: Readonly<Props>) {
           <X className="size-3.5 text-muted-foreground" />
         </button>
       )}
-      <div className="ml-auto text-xs text-muted-foreground">
-        {p.isLoading ? "Loading…" : `${p.total} result${plural(p.total)}`}
-      </div>
     </div>
   );
 }

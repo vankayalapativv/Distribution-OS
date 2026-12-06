@@ -8,6 +8,28 @@ export const REPORTS_TITLE = "Reports";
 export const REPORTS_SUBTITLE =
   "Executive & product reports — pick a date range, open a report, and download it as Excel or PDF.";
 
+/**
+ * The breadcrumb label for the currently-open report, derived from the URL
+ * (?view/key/brand). Returns undefined on the card list (no extra crumb) so the
+ * trail stays "… › Reports"; on a drill-in it becomes "… › Reports › <name>".
+ * Kept here (plain data, no "use client") so the server page can call it.
+ */
+export function reportCrumb(sp: {
+  view?: string;
+  key?: string;
+  brand?: string;
+}): string | undefined {
+  if (sp.view === "gst") return "GST Report";
+  if (sp.view === "profit") return "Profitability";
+  if (sp.view === "report" && sp.key && sp.key in REPORT_TITLES) {
+    const title = REPORT_TITLES[sp.key as ReportKey];
+    // The Breadcrumbs component Title-Cases labels for display, so return the
+    // raw title here.
+    return sp.brand && sp.brand !== "all" ? `${sp.brand} · ${title}` : title;
+  }
+  return undefined;
+}
+
 /** Full titles for the drilled-in report heading. */
 export const REPORT_TITLES: Record<ReportKey, string> = {
   sales: "Executive sales by segment",

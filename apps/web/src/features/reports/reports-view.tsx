@@ -6,11 +6,10 @@
  * detail is fetched on demand when its card opens — a chart above its table —
  * scoped to the chosen brand, with its own Excel / PDF download.
  */
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { keepPreviousData, useQuery, type UseQueryResult } from "@tanstack/react-query";
-import { ChevronLeft, Info } from "lucide-react";
+import { Info } from "lucide-react";
 import { withQueryClient } from "@/components/data-table/query-provider";
-import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/page-header";
 import { type ActionConfig } from "@/lib/api-client";
 import {
@@ -57,12 +56,10 @@ function reportNote(key: ReportKey): string | null {
 function ReportDetail({
   selected,
   reportQuery,
-  onBack,
   legalName,
 }: Readonly<{
   selected: Selected;
   reportQuery: UseQueryResult<ReportSlice>;
-  onBack: () => void;
   legalName?: string | null;
 }>) {
   const heading =
@@ -72,21 +69,19 @@ function ReportDetail({
   const note = reportNote(selected.key);
   const hasChart = CHARTED_KEYS.has(selected.key);
 
+  // Download kebab lives in the top data card's header (beside the data),
+  // rendered once the slice has loaded.
+  const downloads = reportQuery.data ? (
+    <ReportDownloadButtons
+      reportKey={selected.key}
+      title={heading}
+      slice={reportQuery.data}
+      legalName={legalName}
+    />
+  ) : null;
+
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Button variant="ghost" size="sm" className="-ml-2" onClick={onBack}>
-          <ChevronLeft className="mr-1 size-4" /> All reports
-        </Button>
-        {reportQuery.data ? (
-          <ReportDownloadButtons
-            reportKey={selected.key}
-            title={heading}
-            slice={reportQuery.data}
-            legalName={legalName}
-          />
-        ) : null}
-      </div>
       {note ? (
         <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
           <Info className="size-3.5" /> {note}
@@ -101,7 +96,7 @@ function ReportDetail({
       ) : (
         <>
           {hasChart ? (
-            <Section heading={heading}>
+            <Section heading={heading} action={downloads}>
               <div className="p-4">
                 {reportQuery.data ? (
                   <ReportChart reportKey={selected.key} slice={reportQuery.data} />
@@ -111,7 +106,10 @@ function ReportDetail({
               </div>
             </Section>
           ) : null}
-          <Section heading={hasChart ? "Breakdown" : heading}>
+          <Section
+            heading={hasChart ? "Breakdown" : heading}
+            action={hasChart ? undefined : downloads}
+          >
             {reportQuery.data ? (
               <ReportTable reportKey={selected.key} slice={reportQuery.data} />
             ) : (
@@ -134,11 +132,9 @@ function ReportsViewInner({ actionConfig, role }: { readonly actionConfig: Actio
   const setRange = (r: ReportRange) => url.set({ from: r.from, to: r.to }, "replace");
 
   // Each detail view is encoded in the URL (?view=…) so the BROWSER back button
-  // returns to the card list instead of leaving the Reports page, and a detail
-  // view survives a refresh / is shareable. The in-page "All reports" button
-  // uses router.back() for the same single-step-back behaviour. Opening a view
-  // MERGES into the URL (push) so it preserves the current ?from/?to range.
-  const router = useRouter();
+  // (and the Reports breadcrumb/sidebar item) returns to the card list instead of
+  // leaving the Reports page, and a detail view survives a refresh / is shareable.
+  // Opening a view MERGES into the URL (push) so it preserves the ?from/?to range.
   const searchParams = useSearchParams();
   const view = searchParams.get("view");
   const caOpen = view === "gst";
@@ -148,7 +144,6 @@ function ReportsViewInner({ actionConfig, role }: { readonly actionConfig: Actio
     view === "report" && reportKey ? { key: reportKey as ReportKey, brand: searchParams.get("brand") ?? "all" } : null;
 
   const openView = (patch: Record<string, string | null>) => url.set(patch, "push");
-  const goBack = () => router.back();
 
   const summaryQuery = useQuery({
     queryKey: ["reports", "summary", range.from, range.to],
@@ -187,15 +182,14 @@ function ReportsViewInner({ actionConfig, role }: { readonly actionConfig: Actio
 
   function body() {
     if (caOpen)
-      return <ReportsCaExportDetail actionConfig={actionConfig} onBack={goBack} />;
+      return <ReportsCaExportDetail actionConfig={actionConfig} />;
     if (profitOpen)
-      return <ReportsProfitDetail actionConfig={actionConfig} range={range} onBack={goBack} />;
+      return <ReportsProfitDetail actionConfig={actionConfig} range={range} />;
     if (selected)
       return (
         <ReportDetail
           selected={selected}
           reportQuery={reportQuery}
-          onBack={goBack}
           legalName={summary?.enterpriseName}
         />
       );

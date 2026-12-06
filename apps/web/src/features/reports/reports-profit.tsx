@@ -8,8 +8,6 @@
  */
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronLeft } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { rupeesExact } from "@/lib/format";
 import { apiGet, type ActionConfig } from "@/lib/api-client";
@@ -49,8 +47,8 @@ function StatCard({ label, value, sub, tone }: Readonly<{ label: string; value: 
 }
 
 export function ReportsProfitDetail({
-  actionConfig, range, onBack,
-}: Readonly<{ actionConfig: ActionConfig; range: ReportRange; onBack: () => void }>) {
+  actionConfig, range,
+}: Readonly<{ actionConfig: ActionConfig; range: ReportRange }>) {
   const [groupBy, setGroupBy] = useState<ProfitGroup>("invoice");
 
   const q = useQuery({
@@ -66,11 +64,6 @@ export function ReportsProfitDetail({
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Button variant="ghost" size="sm" className="-ml-2" onClick={onBack}>
-          <ChevronLeft className="mr-1 size-4" /> All reports
-        </Button>
-      </div>
       <p className="text-xs text-muted-foreground">
         Sold (ex-GST) − expense share − actual cost (COGS). Generated invoices only. Uses the date range above.
       </p>

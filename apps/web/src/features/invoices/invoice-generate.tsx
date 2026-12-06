@@ -184,8 +184,8 @@ function InvoiceGenerateInner({ role, actionConfig, seed, edit }: { readonly rol
   };
 
   return (
-    <DashboardShell role={role} active="invoices">
-      <PageHeader crumbs={[{ label: "Invoices", href: "/invoices" }]}
+    <DashboardShell role={role} active="invoices" crumb={edit ? `Edit ${edit.invoiceNumber}` : "New invoice"}>
+      <PageHeader
         title={edit ? `Edit invoice ${edit.invoiceNumber}` : "New invoice"}
         subtitle={edit
           ? "Change the lines or header, then save. The number stays the same; stock is re-adjusted from the same godown."

@@ -1,17 +1,26 @@
 export const dynamic = "force-dynamic";
 
-import { SettingsDialog } from "@/features/settings/settings-dialog";
+import { SettingsView } from "@/features/settings/settings-view";
 import { loadSettingsProps } from "@/features/settings/settings-loader";
 
-// Full-page route: a hard load / refresh of /settings, or the billing
-// payment-return redirect. Soft navigations are intercepted by the @modal slot
-// (see (dashboard)/@modal/(.)settings) so the dialog overlays the page you were
-// on; this fallback renders when there is no page behind to preserve.
+// Settings is a dedicated page (no modal): it renders inside DashboardShell with
+// its own two-pane UI. The billing payment-return redirect (?checkout=) and a
+// deep-link (?tab=) both land here; the view reads them from the URL.
 export default async function SettingsRoute({
   searchParams,
 }: {
   readonly searchParams: Promise<{ checkout?: string; tab?: string }>;
 }) {
   const props = await loadSettingsProps(await searchParams);
-  return <SettingsDialog {...props} dismissMode="href" />;
+  return (
+    <SettingsView
+      role={props.role}
+      profile={props.profile}
+      systemSettings={props.systemSettings}
+      actionConfig={props.actionConfig}
+      billingAccess={props.billingAccess}
+      billingCharges={props.billingCharges}
+      checkoutReturn={props.checkoutReturn}
+    />
+  );
 }

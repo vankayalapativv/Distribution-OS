@@ -30,14 +30,19 @@ beforeEach(() => { vi.clearAllMocks(); params.forEach((_, k) => params.delete(k)
 afterEach(() => vi.restoreAllMocks());
 
 describe("useInvoicesList", () => {
-  it("applies the trimmed search to the URL and clears it", () => {
-    const { result } = renderHook(() => useInvoicesList(config));
-    act(() => result.current.setQInput("  BAL/1 "));
-    act(() => result.current.applySearch());
-    expect(replace).toHaveBeenCalledWith("/invoices?q=BAL%2F1", { scroll: false });
-    act(() => result.current.clearSearch());
-    expect(replace).toHaveBeenLastCalledWith("/invoices", { scroll: false });
-    expect(result.current.qInput).toBe("");
+  it("applies the trimmed search to the URL after a debounce and clears it", () => {
+    vi.useFakeTimers();
+    try {
+      const { result } = renderHook(() => useInvoicesList(config));
+      act(() => result.current.setQInput("  BAL/1 "));
+      act(() => { vi.advanceTimersByTime(300); });
+      expect(replace).toHaveBeenCalledWith("/invoices?q=BAL%2F1", { scroll: false });
+      act(() => result.current.clearSearch());
+      expect(replace).toHaveBeenLastCalledWith("/invoices", { scroll: false });
+      expect(result.current.qInput).toBe("");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("derives the customer filter from the URL and clears it via the URL", () => {

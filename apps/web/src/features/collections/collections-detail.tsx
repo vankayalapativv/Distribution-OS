@@ -30,14 +30,8 @@ export function CollectionDetailView({
 
   return (
     <>
-      <DashboardShell role={role} active="collections">
+      <DashboardShell role={role} active="collections" crumb={collection.collectionCode}>
         <PageHeader
-          crumbs={[
-            // Collections lives under "Management" (SA/Manager) or "Finance" (Accountant).
-            { label: role === "ACCOUNTANT" ? "Finance" : "Management" },
-            { label: "Collections", href: "/collections" },
-            { label: collection.collectionCode },
-          ]}
           title={collection.collectionCode}
           subtitle={
             <>

@@ -52,7 +52,7 @@ export function CustomerDetailInner({
 
   return (
     <>
-      <DashboardShell role={role} active="customers">
+      <DashboardShell role={role} active="customers" crumb={customer.legalName}>
         <CustomerDetailHeader
           customer={customer}
           canEdit={canEdit}

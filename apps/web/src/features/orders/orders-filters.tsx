@@ -3,7 +3,6 @@
 import type { DateRange } from "react-day-picker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { SearchSelect } from "./search-select";
 import { OrdersSalesExecFilter } from "./orders-sales-exec-filter";
 import { OrdersDateRangeFilter } from "./orders-date-range-filter";
@@ -39,9 +38,8 @@ export function OrdersFilters({
   hasActiveFilters,
 }: OrdersFiltersProps) {
   return (
-    <div className="flex flex-wrap items-end gap-2">
-      <div className="flex-1 min-w-[180px]">
-        <Label className="text-xs text-muted-foreground mb-1.5 block">Search</Label>
+    <div className="flex flex-wrap items-center gap-2">
+      <div className="w-[320px] max-w-full">
         <Input
           placeholder="ORD id, invoice, customer, city, phone, SE…"
           value={search}
@@ -49,8 +47,7 @@ export function OrdersFilters({
           className="h-9 bg-white"
         />
       </div>
-      <div className="w-[190px]">
-        <Label className="text-xs text-muted-foreground mb-1.5 block">City</Label>
+      <div className="ml-auto w-[190px]">
         <SearchSelect
           items={[{ id: "", name: "All cities" }, ...cities.map((c) => ({ id: c, name: c }))]}
           valueKey={city}

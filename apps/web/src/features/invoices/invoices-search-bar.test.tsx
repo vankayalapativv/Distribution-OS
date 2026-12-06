@@ -6,19 +6,18 @@ import { InvoicesSearchBar } from "./invoices-search-bar";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const state = (over: any): InvoicesListState => ({
-  qInput: "", setQInput: vi.fn(), applied: "", applySearch: vi.fn(), clearSearch: vi.fn(),
+  qInput: "", setQInput: vi.fn(), applied: "", clearSearch: vi.fn(),
   customerId: "", customerName: null, clearCustomer: vi.fn(),
   ...over,
 }) as InvoicesListState;
 
 describe("InvoicesSearchBar", () => {
-  it("types + submits to apply the search", () => {
+  it("types to live-search, with no Search button", () => {
     const s = state({});
     render(<InvoicesSearchBar s={s} />);
     fireEvent.change(screen.getByPlaceholderText(/Search invoice/), { target: { value: "BAL" } });
     expect(s.setQInput).toHaveBeenCalledWith("BAL");
-    fireEvent.click(screen.getByRole("button", { name: "Search" }));
-    expect(s.applySearch).toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Search" })).toBeNull();
   });
 
   it("shows Clear only when a search is applied", () => {

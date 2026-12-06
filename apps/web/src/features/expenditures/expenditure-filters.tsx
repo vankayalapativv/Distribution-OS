@@ -24,9 +24,9 @@ export function ExpenditureFilters({ s, categories }: Readonly<{ s: Expenditures
         value={s.search}
         onChange={(e) => s.setSearch(e.target.value)}
         placeholder="Search code, category, payee…"
-        className="h-9 w-56 bg-white"
+        className="h-9 w-[320px] max-w-full bg-white"
       />
-      <div className="w-[150px]">
+      <div className="ml-auto w-[150px]">
         <SearchSelect
           items={TYPE_FILTERS}
           valueKey={s.typeFilter || "all"}

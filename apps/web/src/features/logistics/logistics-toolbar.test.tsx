@@ -16,8 +16,6 @@ function renderToolbar(over: Partial<Parameters<typeof LogisticsToolbar>[0]> = {
     onClear: vi.fn(),
     onRefresh: vi.fn(),
     isFetching: false,
-    isLoading: false,
-    total: 24,
     ...over,
   };
   render(<LogisticsToolbar {...props} />);
@@ -48,16 +46,6 @@ describe("LogisticsToolbar", () => {
     fireEvent.click(screen.getByTitle("Refresh"));
     expect(p.onClear).toHaveBeenCalled();
     expect(p.onRefresh).toHaveBeenCalled();
-  });
-
-  it("shows the count with the view's noun, or Loading…", () => {
-    renderToolbar();
-    expect(screen.getByText("24 runs")).toBeInTheDocument();
-  });
-
-  it("shows Loading… while loading", () => {
-    renderToolbar({ isLoading: true });
-    expect(screen.getByText("Loading…")).toBeInTheDocument();
   });
 
   it("renders the picked date range label", () => {

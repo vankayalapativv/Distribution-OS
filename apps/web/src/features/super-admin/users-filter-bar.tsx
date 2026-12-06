@@ -24,9 +24,9 @@ export function UsersFilterBar({
         placeholder="Search name, email or phone…"
         value={search}
         onChange={(e) => setSearch(e.target.value)}
-        className="h-9 w-72 bg-background"
+        className="h-9 w-[320px] max-w-full bg-background"
       />
-      <div className="w-[180px]">
+      <div className="ml-auto w-[180px]">
         <SearchSelect
           items={ROLE_FILTER_OPTIONS}
           valueKey={filterRole || ALL}

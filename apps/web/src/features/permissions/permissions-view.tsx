@@ -78,7 +78,6 @@ export function PermissionsView({
   return (
     <div className="flex w-full flex-col gap-5">
       <PageHeader
-        crumbs={[{ label: "Configure" }, { label: "Permissions" }]}
         title="Permissions"
         subtitle="Control what Managers and Accountants can access. Super Admin always has full access."
         action={
@@ -104,13 +103,13 @@ export function PermissionsView({
           </div>
         ) : null}
 
-        <div className="relative w-full max-w-sm">
+        <div className="relative">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search capabilities…"
-            className="pl-8"
+            className="h-9 w-[320px] max-w-full bg-white pl-8"
             aria-label="Search capabilities"
           />
         </div>
